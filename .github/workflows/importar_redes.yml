@@ -1,0 +1,35 @@
+name: Importar métricas das redes
+on:
+  workflow_dispatch:
+    inputs:
+      dia:
+        description: "data da fotografia (AAAA-MM-DD, Brasília)"
+        required: true
+      dados:
+        description: "JSON: lista de registros (plataforma, post_id, publicado_em, texto, formato, views, alcance, ...)"
+        required: true
+permissions:
+  contents: write
+concurrency:
+  group: estado
+  cancel-in-progress: false
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  importar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ secrets.DADOS_TOKEN || secrets.GITHUB_TOKEN }}
+      DADOS: ${{ inputs.dados }}
+      DIA: ${{ inputs.dia }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/dados
+        if: env.TRONQUEIRA_REPO_DADOS != github.repository
+        with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_TOKEN }}"}
+      - run: bash scripts/estado.sh baixar estado/tronqueira.db
+      - run: printf '%s' "$DADOS" > /tmp/dados.json && python scripts/importar_redes.py --banco estado/tronqueira.db --dia "$DIA" --arquivo /tmp/dados.json
+      - name: Gravar o estado
+        if: success()
+        run: bash scripts/estado.sh gravar estado/tronqueira.db

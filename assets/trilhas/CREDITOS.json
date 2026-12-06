@@ -1,0 +1,82 @@
+{
+ "suspense_1": {
+  "freesound_id": 387223,
+  "nome": "Orchestral Suspense Loop 1",
+  "autor": "awrmacd",
+  "url": "https://freesound.org/people/awrmacd/sounds/387223/",
+  "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+  "duracao_original_s": 90.4887,
+  "downloads": 9648,
+  "busca": "dark ambient drone"
+ },
+ "suspense_2": {
+  "freesound_id": 155142,
+  "nome": "terror ambience.mp3",
+  "autor": "burning-mir",
+  "url": "https://freesound.org/people/burning-mir/sounds/155142/",
+  "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+  "duracao_original_s": 121.353,
+  "downloads": 9511,
+  "busca": "dark ambient drone"
+ },
+ "suspense_3": {
+  "freesound_id": 20705,
+  "nome": "spacedrone3.wav",
+  "autor": "Elektrocell",
+  "url": "https://freesound.org/people/Elektrocell/sounds/20705/",
+  "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+  "duracao_original_s": 73.6045,
+  "downloads": 9007,
+  "busca": "dark ambient drone"
+ },
+ "misterio_1": {
+  "freesound_id": 726368,
+  "nome": "Street Museum (Dark Ambient BGM)",
+  "autor": "ChristmasKrumble666",
+  "url": "https://freesound.org/people/ChristmasKrumble666/sounds/726368/",
+  "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+  "duracao_original_s": 224.0,
+  "downloads": 2569,
+  "busca": "mysterious ambient pad atmosphere"
+ },
+ "misterio_2": {
+  "freesound_id": 535086,
+  "nome": "established_plane_030217.wav",
+  "autor": "Syni44",
+  "url": "https://freesound.org/people/Syni44/sounds/535086/",
+  "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+  "duracao_original_s": 67.9045,
+  "downloads": 255,
+  "busca": "mysterious ambient pad atmosphere"
+ },
+ "melancolia_1": {
+  "freesound_id": 439553,
+  "nome": "Road In The Forest",
+  "autor": "Andrewkn",
+  "url": "https://freesound.org/people/Andrewkn/sounds/439553/",
+  "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+  "duracao_original_s": 444.0,
+  "downloads": 4405,
+  "busca": "sad ambient piano pad"
+ },
+ "melancolia_2": {
+  "freesound_id": 391438,
+  "nome": "Cosmic Glow",
+  "autor": "Andrewkn",
+  "url": "https://freesound.org/people/Andrewkn/sounds/391438/",
+  "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+  "duracao_original_s": 277.714,
+  "downloads": 4384,
+  "busca": "sad ambient piano pad"
+ },
+ "melancolia_3": {
+  "freesound_id": 404460,
+  "nome": "Drops",
+  "autor": "Andrewkn",
+  "url": "https://freesound.org/people/Andrewkn/sounds/404460/",
+  "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+  "duracao_original_s": 212.571,
+  "downloads": 2228,
+  "busca": "sad ambient piano pad"
+ }
+}

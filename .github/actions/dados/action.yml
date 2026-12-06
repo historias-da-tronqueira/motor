@@ -1,0 +1,32 @@
+name: Dados do canal
+description: >
+  Traz os dados do repositório privado (docs, data, fila_p) para dentro da árvore do motor, quando o motor roda no
+  repositório público. No repositório dos dados, nada acontece (secrets.REPO_DADOS vazio).
+inputs:
+  repo:
+    description: dono/repositório dos dados (secrets.REPO_DADOS, mascarado nos logs)
+    required: true
+  token:
+    description: token com leitura e escrita no repositório dos dados (secrets.DADOS_TOKEN)
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v4
+      with:
+        repository: ${{ inputs.repo }}
+        token: ${{ inputs.token }}
+        path: .dados
+        fetch-depth: 1
+    - shell: bash
+      run: |
+        set -euo pipefail
+        # docs, data e fila_p passam a apontar para o clone dos dados: o que o motor lê e escreve fica no privado
+        for d in docs data fila_p; do
+          if [ -e ".dados/$d" ]; then rm -rf "$d"; ln -s ".dados/$d" "$d"; fi
+        done
+        git -C .dados config user.name "Historias da Tronqueira"
+        git -C .dados config user.email "historias-da-tronqueira@users.noreply.github.com"
+        echo "DADOS_DIR=$GITHUB_WORKSPACE/.dados" >> "$GITHUB_ENV"
+        echo "ESTADO_GIT=$GITHUB_WORKSPACE/.dados" >> "$GITHUB_ENV"
+        echo "dados: $(ls .dados | wc -l) itens do repositório dos dados"

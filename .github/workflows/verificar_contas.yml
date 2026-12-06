@@ -1,0 +1,84 @@
+name: Verificação das contas do canal
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/verificar_contas.yml'
+      - 'scripts/verificar_contas.py'
+      - 'scripts/conferir_acabamento_youtube.py'
+      - 'scripts/conectar_meta.py'
+      - 'tronqueira/contas.py'
+      - 'tronqueira/agenda_youtube.py'
+      - 'docs/calendario_lancamento.json'
+      - 'docs/lote/MANIFESTO_*.json'
+      - 'tests/test_contas.py'
+      - 'tests/test_agenda_youtube.py'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: verificar-contas-do-canal
+  cancel-in-progress: false
+
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  verificar:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/dados
+        if: env.TRONQUEIRA_REPO_DADOS != github.repository
+        with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_TOKEN }}"}
+      - name: Testar as condições de contorno
+        run: |
+          python3 -m unittest discover -s tests -p 'test_contas.py' -v
+          python3 -m unittest discover -s tests -p 'test_agenda_youtube.py' -v
+      - name: Recuperar a última leitura da mesma rotina
+        env:
+          GH_TOKEN: ${{ secrets.DADOS_TOKEN || github.token }}
+        run: |
+          anteriores=$(gh run list --workflow verificar_contas.yml --branch main --status completed --limit 12 --json databaseId,event,conclusion --jq '.[] | select((.event == "schedule" or .event == "push" or .event == "workflow_dispatch") and (.conclusion == "success" or .conclusion == "failure")) | .databaseId')
+          for id in $anteriores; do
+            artefato=$(gh api "repos/$TRONQUEIRA_REPO_DADOS/actions/runs/$id/artifacts" --jq '.artifacts[] | select(.name == "relatorio-contas" and .expired == false) | .id')
+            if [[ -n "$artefato" ]]; then
+              gh run download "$id" --name relatorio-contas --dir "$RUNNER_TEMP/contas-anterior"
+              test -s "$RUNNER_TEMP/contas-anterior/relatorio-contas.json"
+              break
+            fi
+          done
+      - name: Conferir identidade e leitura
+        run: python3 scripts/verificar_contas.py --saida relatorio-contas.json --anterior "$RUNNER_TEMP/contas-anterior/relatorio-contas.json"
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          META_CONEXAO_LEITURA: ${{ secrets.META_CONEXAO_LEITURA }}
+          META_TOKEN_PAGINA_LEITURA: ${{ secrets.META_TOKEN_PAGINA_LEITURA }}
+          META_PAGE_ID: ${{ secrets.META_PAGE_ID }}
+          META_PAGE_TOKEN: ${{ secrets.META_PAGE_TOKEN }}
+          META_IG_ID: ${{ secrets.META_IG_ID }}
+          META_APP_ID: ${{ secrets.META_APP_ID }}
+      - name: Guardar o relatório desta execução
+        if: ${{ !cancelled() && hashFiles('relatorio-contas.json') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: relatorio-contas
+          path: relatorio-contas.json
+          overwrite: true
+          retention-days: 30
+          if-no-files-found: error
+      - name: Conferir miniaturas, declaração e legendas dos longos
+        run: python3 scripts/conferir_acabamento_youtube.py
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}

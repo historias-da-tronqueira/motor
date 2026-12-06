@@ -1,0 +1,37 @@
+name: Preparar envio pelo Windsor
+# O Windsor sobe o vídeo a partir de uma URL e aceita no máximo 100 MB. Este fluxo recomprime o vídeo longo
+# quando passa de 95 MB e guarda video_1080p_windsor.mp4 no release do episódio. A URL vem do url_windsor.yml.
+on:
+  workflow_dispatch:
+    inputs:
+      episodios: {required: true, description: "ex.: EP-0003,EP-0004"}
+permissions:
+  contents: write
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  preparar:
+    runs-on: ubuntu-latest
+    steps:
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+      - env:
+          GH_TOKEN: ${{ secrets.DADOS_TOKEN || github.token }}
+          EPISODIOS: ${{ inputs.episodios }}
+          R: ${{ secrets.REPO_DADOS || github.repository }}
+        run: |
+          set -e
+          for ep in $(echo "$EPISODIOS" | tr ',' ' '); do
+            case "$ep" in EP-[0-9][0-9][0-9][0-9]) ;; *) echo "episódio inválido: $ep"; exit 1;; esac
+            gh release download "midia-$ep" -R "$R" -p video_1080p.mp4 -D "w_$ep" --clobber
+            f="w_$ep/video_1080p.mp4"; tam=$(stat -c %s "$f")
+            if [ "$tam" -gt 95000000 ]; then
+              dur=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$f")
+              vb=$(python3 -c "print(int(92e6*8/float('$dur')/1000) - 210)")
+              ffmpeg -v error -y -i "$f" -c:v libx264 -preset veryfast -b:v ${vb}k -maxrate $((vb*13/10))k \
+                -bufsize $((vb*26/10))k -pix_fmt yuv420p -c:a copy -movflags +faststart "w_$ep/video_1080p_windsor.mp4"
+            else
+              cp "$f" "w_$ep/video_1080p_windsor.mp4"
+            fi
+            ls -l "w_$ep/video_1080p_windsor.mp4"
+            gh release upload "midia-$ep" -R "$R" "w_$ep/video_1080p_windsor.mp4" --clobber
+          done

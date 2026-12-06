@@ -1,0 +1,2 @@
+pytest>=7
+Pillow>=10   # só para gerar imagens de teste

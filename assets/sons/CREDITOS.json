@@ -1,0 +1,284 @@
+{
+ "sons": {
+  "ambiente/noite_mata": {
+   "freesound_id": 333221,
+   "nome": "Night Crickets Back Porch.aiff",
+   "autor": "hdfreema",
+   "url": "https://freesound.org/people/hdfreema/sounds/333221/",
+   "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "duracao_original_s": 220.058,
+   "busca": "night forest crickets ambience"
+  },
+  "ambiente/vento_forte": {
+   "freesound_id": 735350,
+   "nome": "Wind - Hurricane Typhoon Storm",
+   "autor": "Vrymaa",
+   "url": "https://freesound.org/people/Vrymaa/sounds/735350/",
+   "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "duracao_original_s": 80.6941,
+   "busca": "strong wind howling ambience"
+  },
+  "ambiente/chuva": {
+   "freesound_id": 725603,
+   "nome": "Rain Falling On The Greenhouse",
+   "autor": "WhiteNoiseSleeper",
+   "url": "https://freesound.org/people/WhiteNoiseSleeper/sounds/725603/",
+   "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "duracao_original_s": 232.204,
+   "busca": "steady rain ambience"
+  },
+  "ambiente/tempestade": {
+   "freesound_id": 167149,
+   "nome": "Thunderstorm Crescendo",
+   "autor": "tehspaz",
+   "url": "https://freesound.org/people/tehspaz/sounds/167149/",
+   "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "duracao_original_s": 191.829,
+   "busca": "thunderstorm rain ambience"
+  },
+  "ambiente/fogo": {
+   "freesound_id": 40699,
+   "nome": "campfire.wav",
+   "autor": "Spandau",
+   "url": "https://freesound.org/people/Spandau/sounds/40699/",
+   "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "duracao_original_s": 236.203,
+   "busca": "campfire crackling"
+  },
+  "ambiente/cidade_noite": {
+   "freesound_id": 330427,
+   "nome": "Downtown LA, Little Tokyo, late night semi distant traffic.wav",
+   "autor": "janbezouska",
+   "url": "https://freesound.org/people/janbezouska/sounds/330427/",
+   "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "duracao_original_s": 224.641,
+   "busca": "city night ambience distant traffic"
+  },
+  "ambiente/estrada": {
+   "freesound_id": 259226,
+   "nome": "Outdoors rumble",
+   "autor": "decembered",
+   "url": "https://freesound.org/people/decembered/sounds/259226/",
+   "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "duracao_original_s": 285.965,
+   "busca": "night highway ambience"
+  },
+  "ambiente/interior": {
+   "freesound_id": 813355,
+   "nome": "1min Clock Ticking - CC0",
+   "autor": "bulkmoerls",
+   "url": "https://freesound.org/people/bulkmoerls/sounds/813355/",
+   "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "duracao_original_s": 60.288,
+   "busca": "quiet room clock ticking"
+  },
+  "ambiente/multidao": {
+   "freesound_id": 653920,
+   "nome": "Small Crowd Walla",
+   "autor": "IENBA",
+   "url": "https://freesound.org/people/IENBA/sounds/653920/",
+   "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "duracao_original_s": 28.0,
+   "busca": "crowd murmur walla indoor"
+  },
+  "ambiente/agua": {
+   "freesound_id": 510232,
+   "nome": "River Stream_Stereo_From Lake Of Glacier_Lago Del Desierto.wav",
+   "autor": "Singular_Estudio",
+   "url": "https://freesound.org/people/Singular_Estudio/sounds/510232/",
+   "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "duracao_original_s": 74.5622,
+   "busca": "river stream ambience"
+  },
+  "ambiente/cemiterio": {
+   "freesound_id": 825822,
+   "nome": "20250907_01h05 Gergueil D104 Forest - Distant Owl",
+   "autor": "Sadiquecat",
+   "url": "https://freesound.org/people/Sadiquecat/sounds/825822/",
+   "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "duracao_original_s": 77.2765,
+   "busca": "night ambience owl wind"
+  },
+  "efeito/fosforo_vela": {
+   "freesound_id": 423811,
+   "nome": "Match strike 03",
+   "autor": "scalywhale",
+   "url": "https://freesound.org/people/scalywhale/sounds/423811/",
+   "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "duracao_original_s": 1.42238,
+   "busca": "match strike"
+  },
+  "efeito/sopro_vela": {
+   "freesound_id": 242867,
+   "nome": "blowing out candle.wav",
+   "autor": "Reitanna",
+   "url": "https://freesound.org/people/Reitanna/sounds/242867/",
+   "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "duracao_original_s": 0.796,
+   "busca": "candle blow out"
+  },
+  "efeito/trovao": {
+   "freesound_id": 338090,
+   "nome": "Thunder Clap 2",
+   "autor": "jzielke011",
+   "url": "https://freesound.org/people/jzielke011/sounds/338090/",
+   "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "duracao_original_s": 9.67943,
+   "busca": "thunder clap"
+  },
+  "efeito/tambor_grave": {
+   "freesound_id": 264285,
+   "nome": "Deep House Kick Drum 1",
+   "autor": "Mattc90",
+   "url": "https://freesound.org/people/Mattc90/sounds/264285/",
+   "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "duracao_original_s": 1.5,
+   "busca": "deep drum hit"
+  },
+  "efeito/porta_rangendo": {
+   "freesound_id": 244425,
+   "nome": "creaking-door-open01.flac",
+   "autor": "Aiyumi",
+   "url": "https://freesound.org/people/Aiyumi/sounds/244425/",
+   "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "duracao_original_s": 1.07035,
+   "busca": "door creak"
+  },
+  "efeito/batida_porta": {
+   "freesound_id": 193831,
+   "nome": "Door Knock - 15.wav",
+   "autor": "Ligidium",
+   "url": "https://freesound.org/people/Ligidium/sounds/193831/",
+   "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "duracao_original_s": 2.8074,
+   "busca": "door knock"
+  },
+  "efeito/passos_terra": {
+   "freesound_id": 166511,
+   "nome": "dirt/gravel footstep 1",
+   "autor": "Yoyodaman234",
+   "url": "https://freesound.org/people/Yoyodaman234/sounds/166511/",
+   "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "duracao_original_s": 0.680499,
+   "busca": "footsteps dirt"
+  },
+  "efeito/sino": {
+   "freesound_id": 703590,
+   "nome": "distant church wedding bells",
+   "autor": "mudflea2",
+   "url": "https://freesound.org/people/mudflea2/sounds/703590/",
+   "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "duracao_original_s": 7.50331,
+   "busca": "church bell distant"
+  },
+  "efeito/galo": {
+   "freesound_id": 200339,
+   "nome": "Rooster crow",
+   "autor": "jsbarrett",
+   "url": "https://freesound.org/people/jsbarrett/sounds/200339/",
+   "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "duracao_original_s": 4.75737,
+   "busca": "rooster crow"
+  },
+  "efeito/cachorro": {
+   "freesound_id": 581478,
+   "nome": "Dogs Barking in Distance_Rural.wav",
+   "autor": "rvandemark",
+   "url": "https://freesound.org/people/rvandemark/sounds/581478/",
+   "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "duracao_original_s": 2.5,
+   "busca": "dog barking distant"
+  },
+  "efeito/coruja": {
+   "freesound_id": 465697,
+   "nome": "Owl Hoot",
+   "autor": "Breviceps",
+   "url": "https://freesound.org/people/Breviceps/sounds/465697/",
+   "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "duracao_original_s": 4.39345,
+   "busca": "owl hoot"
+  },
+  "efeito/vidro": {
+   "freesound_id": 848290,
+   "nome": "Glass Break 9",
+   "autor": "ElevatorFan2020",
+   "url": "https://freesound.org/people/ElevatorFan2020/sounds/848290/",
+   "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "duracao_original_s": 1.05902,
+   "busca": "glass break"
+  },
+  "efeito/buzina": {
+   "freesound_id": 652997,
+   "nome": "Truck Horn Long Length.wav",
+   "autor": "MisticalSounds2.o",
+   "url": "https://freesound.org/people/MisticalSounds2.o/sounds/652997/",
+   "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "duracao_original_s": 6.81796,
+   "busca": "truck horn"
+  },
+  "efeito/motor": {
+   "freesound_id": 328224,
+   "nome": "Truck starting.wav",
+   "autor": "danshousestudio",
+   "url": "https://freesound.org/people/danshousestudio/sounds/328224/",
+   "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "duracao_original_s": 6.90619,
+   "busca": "truck engine start"
+  },
+  "efeito/freada": {
+   "freesound_id": 76806,
+   "nome": "AE0092 Volvo 740 GLE handbrake turn 03.flac",
+   "autor": "audible-edge",
+   "url": "https://freesound.org/people/audible-edge/sounds/76806/",
+   "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "duracao_original_s": 9.3273,
+   "busca": "tire skid"
+  },
+  "efeito/aplausos": {
+   "freesound_id": 334941,
+   "nome": "Applause ",
+   "autor": "Kubuzz",
+   "url": "https://freesound.org/people/Kubuzz/sounds/334941/",
+   "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "duracao_original_s": 7.4236,
+   "busca": "applause audience"
+  },
+  "efeito/estatica": {
+   "freesound_id": 524204,
+   "nome": "Radio Static",
+   "autor": "JovianSounds",
+   "url": "https://freesound.org/people/JovianSounds/sounds/524204/",
+   "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "duracao_original_s": 6.16918,
+   "busca": "radio static"
+  },
+  "efeito/galho": {
+   "freesound_id": 164472,
+   "nome": "Crack of branch 3.wav",
+   "autor": "deleted_user_2104797",
+   "url": "https://freesound.org/people/deleted_user_2104797/sounds/164472/",
+   "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "duracao_original_s": 0.632042,
+   "busca": "branch snap"
+  },
+  "efeito/moedas": {
+   "freesound_id": 510732,
+   "nome": "Coin dropped on table 3",
+   "autor": "HoseNoseSounds",
+   "url": "https://freesound.org/people/HoseNoseSounds/sounds/510732/",
+   "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "duracao_original_s": 1.50598,
+   "busca": "coins drop"
+  },
+  "efeito/corrente": {
+   "freesound_id": 625445,
+   "nome": "Chains-Metal-Clanking-Dragging.wav",
+   "autor": "tallfunnyjew",
+   "url": "https://freesound.org/people/tallfunnyjew/sounds/625445/",
+   "licenca": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "duracao_original_s": 8.24957,
+   "busca": "chain drag metal"
+  }
+ },
+ "faltas": []
+}

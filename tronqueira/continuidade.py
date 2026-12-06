@@ -1,0 +1,68 @@
+"""Cenógrafo e continuísta: cenários fixos do episódio e estado visível de cena a cena (pedido do titular, 05/12/2026).
+
+Cada imagem é desenhada sozinha. Sem uma bíblia de cenários, o mesmo barracão mudava de paredes e de luz de um bloco
+para o outro, e a noite virava dia sem motivo. Agora:
+- cenógrafo: a escaleta lista os cenários do episódio (até 8), cada um com uma descrição visual fixa e, se for o caso,
+  lugar e época; cada bloco aponta o cenário (tela.cenario) em vez de descrevê-lo de novo, e o prompt recebe sempre a
+  mesma descrição;
+- continuísta: cada bloco diz a hora do dia (tela.hora) e, quando houver, o estado visível que precisa continuar
+  (tela.continuidade: "roupa molhada", "vela acesa na mão", "curativo na testa"). O código confere:
+    C1 cenário que não está na lista;
+    C2 personagem na cena que não está no elenco;
+    C3 hora que muda entre blocos seguidos no mesmo cenário sem tela.passagem_de_tempo = true.
+Roteiro sem lista de cenários (os antigos) não passa por nenhuma dessas regras.
+"""
+HORAS = ('madrugada', 'amanhecer', 'dia', 'entardecer', 'noite')
+MAX_CENARIOS = 8
+
+
+def cenarios(escaleta: dict) -> dict:
+    saida = {}
+    for c in ((escaleta or {}).get('cenarios') or [])[:MAX_CENARIOS]:
+        if isinstance(c, dict) and str(c.get('id') or '').strip() and (c.get('descricao') or '').strip():
+            saida[str(c['id']).strip()] = {'descricao': c['descricao'].strip()[:300],
+                                           'epoca': (c.get('epoca') or '').strip()[:120]}
+    return saida
+
+
+def carimbar(blocos: list, escaleta: dict) -> list:
+    """Põe em cada bloco a descrição fixa do seu cenário (e a época dele, se o bloco não trouxer outra)."""
+    lista = cenarios(escaleta)
+    for b in blocos:
+        tela = b.get('tela') or {}
+        c = lista.get(str(tela.get('cenario') or '').strip())
+        if c:
+            tela['cenario_descricao'] = c['descricao']
+            if c['epoca'] and not tela.get('epoca'):
+                tela['epoca'] = c['epoca']
+    return blocos
+
+
+def conferir(escaleta: dict, blocos: list) -> list:
+    lista = cenarios(escaleta)
+    if not lista:
+        return []
+    from .elenco import chave, elenco
+    nomes = {p['chave'] for p in elenco({'escaleta': escaleta})}
+    erros, anterior = [], None
+    for b in blocos:
+        tela = b.get('tela') or {}
+        if tela.get('continua'):
+            anterior = (anterior[0], anterior[1]) if anterior else None
+            continue
+        cid = str(tela.get('cenario') or '').strip()
+        if cid not in lista:
+            erros.append({'bloco': b.get('ordem'), 'regra': 'C1',
+                          'msg': f'cenário "{cid}" não está na lista da escaleta ({", ".join(lista)}): aponte um deles'})
+        for n in tela.get('personagens') or []:
+            if nomes and isinstance(n, str) and chave(n) not in nomes:
+                erros.append({'bloco': b.get('ordem'), 'regra': 'C2',
+                              'msg': f'"{n}" não está no elenco da escaleta: use o nome da lista ou tire da cena'})
+        hora = str(tela.get('hora') or '').strip().lower()
+        if anterior and anterior[0] == cid and anterior[1] and hora and hora != anterior[1] \
+                and tela.get('passagem_de_tempo') is not True:
+            erros.append({'bloco': b.get('ordem'), 'regra': 'C3',
+                          'msg': f'no mesmo cenário, a hora passou de "{anterior[1]}" para "{hora}" sem passagem de tempo: '
+                                 'mantenha a hora ou marque "passagem_de_tempo": true e deixe a passagem clara na narração'})
+        anterior = (cid, hora)
+    return erros

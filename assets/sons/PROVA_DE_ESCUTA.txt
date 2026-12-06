@@ -1,0 +1,33 @@
+Prova de escuta da biblioteca de sons (ambientes com 6 s, efeitos inteiros)
+
+0:00.0  ambiente/noite_mata — grilos, sapos, vento leve nas folhas
+0:06.7  ambiente/vento_forte — vento uivando, folhas e poeira
+0:13.4  ambiente/chuva — chuva constante, sem trovão
+0:20.1  ambiente/tempestade — chuva forte com trovões distantes
+0:26.8  ambiente/fogo — fogueira ou incêndio crepitando
+0:33.5  ambiente/cidade_noite — rua de cidade à noite, carros distantes, cachorro ao longe
+0:40.2  ambiente/estrada — estrada à noite, motor distante, vento de estrada
+0:46.9  ambiente/interior — casa silenciosa, relógio, madeira estalando
+0:53.6  ambiente/multidao — plateia ou multidão murmurando, sem palavras distinguíveis
+1:00.3  ambiente/agua — rio, cachoeira ou mar calmo
+1:07.0  ambiente/cemiterio — silêncio de noite aberta, vento baixo, coruja ao longe
+1:13.7  efeito/fosforo_vela — fósforo riscado e vela acendendo
+1:15.8  efeito/sopro_vela — vela se apagando
+1:17.3  efeito/trovao — um trovão forte
+1:24.0  efeito/tambor_grave — uma batida grave de tambor (não é toque ritual)
+1:26.2  efeito/porta_rangendo — porta de madeira rangendo
+1:28.0  efeito/batida_porta — batidas numa porta
+1:31.5  efeito/passos_terra — passos em chão de terra
+1:32.9  efeito/sino — sino de igreja ao longe
+1:39.6  efeito/galo — galo cantando ao amanhecer
+1:45.0  efeito/cachorro — cachorro latindo ao longe
+1:48.2  efeito/coruja — pio de coruja
+1:53.3  efeito/vidro — vidro ou louça quebrando
+1:55.1  efeito/buzina — buzina grave de caminhão
+2:01.8  efeito/motor — motor de carro ou caminhão ligando
+2:08.5  efeito/freada — pneus cantando numa freada
+2:15.2  efeito/aplausos — aplausos de plateia
+2:21.9  efeito/estatica — chiado de rádio ou TV antiga
+2:28.6  efeito/galho — galho quebrando no mato
+2:29.9  efeito/moedas — moedas caindo numa superfície
+2:32.1  efeito/corrente — corrente de ferro arrastando

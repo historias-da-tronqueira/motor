@@ -1,0 +1,29 @@
+name: Mudar publicação (YouTube)
+on:
+  workflow_dispatch:
+    inputs:
+      video_id:
+        description: "ID do vídeo"
+        required: true
+      quando:
+        description: "agora, ou ISO UTC (ex.: 2026-11-28T15:00:00Z)"
+        required: true
+permissions:
+  contents: read
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  mudar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+      YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+      YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/dados
+        if: env.TRONQUEIRA_REPO_DADOS != github.repository
+        with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_TOKEN }}"}
+      - run: pip install -q requests
+      - run: python scripts/mudar_publicacao.py "${{ inputs.video_id }}" "${{ inputs.quando }}"

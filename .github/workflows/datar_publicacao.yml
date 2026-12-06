@@ -1,0 +1,18 @@
+name: Datar publicação
+on: workflow_dispatch
+permissions:
+  contents: write
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  datar:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.DADOS_TOKEN || secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/dados
+        if: env.TRONQUEIRA_REPO_DADOS != github.repository
+        with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_TOKEN }}"}
+      - run: pip install -q pillow
+      - run: python scripts/datar_publicacao.py docs/calendario_lancamento.json

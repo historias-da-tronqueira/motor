@@ -1,0 +1,35 @@
+name: Traduzir títulos (es e en)
+on:
+  workflow_dispatch:
+    inputs:
+      maximo:
+        description: "máximo de vídeos nesta execução"
+        default: "40"
+permissions:
+  contents: write
+concurrency:
+  group: estado
+  cancel-in-progress: false
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  localizar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ secrets.DADOS_TOKEN || secrets.GITHUB_TOKEN }}
+      YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+      YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+      YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/dados
+        if: env.TRONQUEIRA_REPO_DADOS != github.repository
+        with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_TOKEN }}"}
+      - run: pip install -q requests
+      - run: bash scripts/estado.sh baixar estado/tronqueira.db
+      - run: python scripts/localizar.py --banco estado/tronqueira.db --maximo "${{ inputs.maximo }}"
+      - name: Gravar o estado
+        if: always()
+        run: bash scripts/estado.sh gravar estado/tronqueira.db

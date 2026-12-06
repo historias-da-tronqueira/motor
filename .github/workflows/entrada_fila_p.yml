@@ -1,0 +1,51 @@
+name: Caixa de entrada da fila P
+# Só na main: em branch de PR, a atualização com a main reenviava a caixa de entrada inteira (04/12).
+on:
+  push:
+    branches: [main]
+    paths:
+      - "fila_p/entrada/*.zip"
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  validar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: ./.github/actions/dados
+        if: env.TRONQUEIRA_REPO_DADOS != github.repository
+        with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_TOKEN }}"}
+      - name: Zips novos ou alterados
+        id: zips
+        run: |
+          if [ "${{ github.event_name }}" = "push" ] && git cat-file -e "${{ github.event.before }}" 2>/dev/null; then
+            lista=$(git diff --name-only --diff-filter=AM "${{ github.event.before }}" "${{ github.sha }}" -- 'fila_p/entrada/*.zip' | tr '\n' ' ')
+          else
+            lista=$(ls fila_p/entrada/*.zip 2>/dev/null | tr '\n' ' ')
+          fi
+          echo "lista=$lista" >> "$GITHUB_OUTPUT"
+      - name: Validar
+        if: steps.zips.outputs.lista != ''
+        run: python scripts/validar_entrada.py ${{ steps.zips.outputs.lista }} --saida /tmp/relatorios_novos
+      - name: Abrir issue por lote
+        if: steps.zips.outputs.lista != ''
+        env:
+          GH_TOKEN: ${{ secrets.DADOS_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          # Só os relatórios desta validação (não os guardados em relatorios/), e sem repetir issue aberta.
+          for f in /tmp/relatorios_novos/*.md; do
+            [ -e "$f" ] || continue
+            nome=$(basename "$f" .md)
+            titulo="Fila P: ${nome/_/ — }"
+            if gh issue list --repo "${{ secrets.REPO_DADOS || github.repository }}" --state open --search "\"$titulo\" in:title" --json title \
+                 --jq '.[].title' | grep -qxF "$titulo"; then
+              echo "já existe issue aberta: $titulo"; continue
+            fi
+            gh issue create --repo "${{ secrets.REPO_DADOS || github.repository }}" --title "$titulo" --body-file "$f"
+          done

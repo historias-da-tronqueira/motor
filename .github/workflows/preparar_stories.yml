@@ -1,0 +1,36 @@
+name: Preparar Stories
+# Stories por API aceitam no máximo 60 s. Este fluxo corta cada corte vertical em 59 s, com 1 s de fade no fim,
+# e guarda stories__corte_N.mp4 no release do episódio. A URL vem do url_windsor.yml.
+on:
+  workflow_dispatch:
+    inputs:
+      episodios: {required: true, description: "ex.: EP-0001,EP-0003"}
+permissions:
+  contents: write
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  preparar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+      - env:
+          GH_TOKEN: ${{ secrets.DADOS_TOKEN || github.token }}
+          EPISODIOS: ${{ inputs.episodios }}
+          R: ${{ secrets.REPO_DADOS || github.repository }}
+        run: |
+          set -e
+          for ep in $(echo "$EPISODIOS" | tr ',' ' '); do
+            case "$ep" in EP-[0-9][0-9][0-9][0-9]) ;; *) echo "episódio inválido: $ep"; exit 1;; esac
+            mkdir -p "w_$ep"
+            gh release download "midia-$ep" -R "$R" -p 'cortes__corte_*.mp4' -D "w_$ep" --clobber
+            for f in w_$ep/cortes__corte_*.mp4; do
+              n=$(basename "$f" .mp4 | sed 's/cortes__//')
+              ffmpeg -v error -y -i "$f" -t 59 -vf "fade=t=out:st=58:d=1" -af "afade=t=out:st=58:d=1" \
+                -c:v libx264 -preset veryfast -crf 21 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart \
+                "w_$ep/stories__$n.mp4"
+              gh release upload "midia-$ep" -R "$R" "w_$ep/stories__$n.mp4" --clobber
+              echo "$ep stories__$n.mp4 ok"
+            done
+          done

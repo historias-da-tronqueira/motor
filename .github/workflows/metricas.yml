@@ -1,0 +1,47 @@
+name: Métricas do canal
+on:
+  workflow_dispatch:
+    inputs:
+      relatorio:
+        description: "abrir a issue do relatório semanal agora"
+        type: boolean
+        default: false
+permissions:
+  contents: write
+  issues: write
+concurrency:
+  group: estado
+  cancel-in-progress: false
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  metricas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ secrets.DADOS_TOKEN || secrets.GITHUB_TOKEN }}
+      YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+      YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+      YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/dados
+        if: env.TRONQUEIRA_REPO_DADOS != github.repository
+        with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_TOKEN }}"}
+      - run: pip install -q requests
+      - run: bash scripts/estado.sh baixar estado/tronqueira.db
+      - name: Coletar (e relatório às segundas)
+        run: |
+          if [ "$(TZ=America/Sao_Paulo date +%u)" = "1" ] || [ "${{ inputs.relatorio }}" = "true" ]; then extra=--relatorio; fi
+          python scripts/metricas.py --banco estado/tronqueira.db $extra
+      - name: Rotação das miniaturas (teste T1)
+        run: python scripts/rotacionar_miniaturas.py --banco estado/tronqueira.db
+      - name: Características para o aprendizado
+        run: python scripts/aprendizado.py --banco estado/tronqueira.db --resumo
+      - name: Títulos em espanhol e inglês (vídeos novos)
+        continue-on-error: true
+        run: python scripts/localizar.py --banco estado/tronqueira.db --maximo 10
+      - name: Gravar o estado
+        if: always()
+        run: bash scripts/estado.sh gravar estado/tronqueira.db

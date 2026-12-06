@@ -1,0 +1,58 @@
+name: Homologar mídia privada
+on:
+  pull_request:
+    paths:
+      - scripts/verificar_midia_release.py
+      - .github/workflows/homologar_midia.yml
+      - docs/lote/MANIFESTO_*.json
+  workflow_dispatch:
+    inputs:
+      meta:
+        description: Transferir um corte ao Facebook e ao Instagram sem publicar
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: homologar-midia-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  integridade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: ./.github/actions/dados
+        if: env.TRONQUEIRA_REPO_DADOS != github.repository
+        with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_TOKEN }}"}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - run: python scripts/verificar_midia_release.py
+        env:
+          GH_TOKEN: ${{ secrets.DADOS_TOKEN || github.token }}
+  meta:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.meta
+    needs: integridade
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: ./.github/actions/dados
+        if: env.TRONQUEIRA_REPO_DADOS != github.repository
+        with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_TOKEN }}"}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - run: python -m pip install requests
+      - run: python scripts/verificar_midia_release.py --meta
+        env:
+          GH_TOKEN: ${{ secrets.DADOS_TOKEN || github.token }}
+          META_PAGE_TOKEN: ${{ secrets.META_PAGE_TOKEN }}
+          META_PAGE_ID: ${{ secrets.META_PAGE_ID }}
+          META_APP_ID: ${{ secrets.META_APP_ID }}
+          META_IG_ID: ${{ secrets.META_IG_ID }}

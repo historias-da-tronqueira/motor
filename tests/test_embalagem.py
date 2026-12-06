@@ -1,0 +1,111 @@
+"""Embalagem (etapa 10): portão do texto, capítulos, descrição e composição da thumbnail."""
+from PIL import Image
+
+from tronqueira import embalagem
+
+BOA = {'titulo': 'Xangô e o raio que queimou o próprio palácio',
+       'thumbnails': [{'familia': 'conflito', 'texto': ['Pagou', 'o preço'], 'cena': 'rei diante do fogo'},
+                      {'familia': 'misterio', 'texto': ['Não chame'], 'cena': 'figura velada'},
+                      {'familia': 'conflito', 'texto': ['E a sua', 'culpa?'], 'cena': 'dois homens'}],
+       'capitulos': ['O pedido', 'O raio', 'O preço'], 'tags': ['xangô'] * 5}
+
+
+def test_embalagem_boa_passa():
+    assert embalagem.checar(BOA) == []
+
+
+def test_quem_e_texto_longo_e_cena_proibida_reprovam():
+    ruim = {**BOA, 'titulo': 'Quem é Xangô?',
+            'thumbnails': [{'familia': 'conflito', 'texto': ['Ele chamou o raio', 'e pagou caro'], 'cena': 'rei com sangue'},
+                           *BOA['thumbnails'][1:]]}
+    erros = ' | '.join(embalagem.checar(ruim))
+    assert 'Quem é' in erros and 'palavras' in erros and 'cena proibida' in erros
+
+
+def test_pauta_com_menor_nao_usa_pombagira_nem_sensualidade():
+    th = [{'familia': 'pombagira', 'texto': ['Olhar', 'sedutor'], 'cena': 'moça de vermelho'}] + BOA['thumbnails'][1:]
+    erros = ' | '.join(embalagem.checar({**BOA, 'thumbnails': th}, protege_menor=True))
+    assert 'família "pombagira"' in erros and 'sensualidade' in erros
+    assert embalagem.checar({**BOA, 'thumbnails': th}) == []          # sem menor, a família é permitida
+
+
+def test_capitulos_no_inicio_de_cada_ato_e_descricao_completa():
+    rot = {'blocos': [{'ato': 1}, {'ato': 1}, {'ato': 2}, {'ato': 3}], 'descricao_fontes': 'Fontes: X',
+           'aviso_descricao': 'Se você precisa de apoio, ligue 188 (CVV).'}
+    tl = {'total_s': 300, 'cenas': [{'inicio': 0}, {'inicio': 30}, {'inicio': 75.4}, {'inicio': 200}]}
+    caps = embalagem.capitulos(rot, tl, ['O pedido', 'O raio', 'O preço'])
+    assert caps == [(0.0, 'O pedido'), (75.4, 'O raio'), (200, 'O preço')]
+    d = embalagem.descricao({'gancho_descricao': 'Ele chamou o raio.', 'resumo': 'R.', 'hashtags': ['#xango']}, rot, caps)
+    assert '00:00 O pedido\n01:15 O raio\n03:20 O preço' in d
+    assert d.index('188') < d.index('Fontes') and 'inteligência artificial' not in d and d.rstrip().endswith('#xango')
+    assert d.index('Fontes') < d.index('clubedeautores.com.br/livro/historias-da-tronqueira') < d.index('Sons e trilha')
+    d2 = embalagem.descricao({'gancho_descricao': 'G.', 'resumo': 'R.'}, rot, caps, 'Lenda popular')
+    assert 'lenda popular' in d2 and d2.index('lenda popular') < d2.index('Capítulos')
+    tl_curto = {'total_s': 25, 'cenas': [{'inicio': 0}, {'inicio': 5}, {'inicio': 9}, {'inicio': 20}]}
+    assert embalagem.capitulos(rot, tl_curto, ['a', 'b', 'c']) == []   # capítulo com menos de 10 s: sem capítulos
+
+
+def test_thumbnail_1280x720_jpg_pequena(tmp_path):
+    fundo = tmp_path / 'f.png'
+    Image.new('RGB', (1920, 1080), (60, 50, 40)).save(fundo)
+    out = embalagem.compor_thumbnail(fundo, ['Pagou', 'o preço'], '#C9A227', tmp_path / 't.jpg')
+    im = Image.open(out)
+    assert im.size == (1280, 720) and im.format == 'JPEG' and out.stat().st_size < 2_000_000
+
+
+def test_saudacao_ritual_nao_vira_texto_de_thumbnail():
+    th = BOA['thumbnails'][:2] + [{'familia': 'conflito', 'texto': ['Kaô', 'Kabecilê'], 'cena': 'rei no alto'}]
+    assert any('saudação ritual' in e for e in embalagem.checar({**BOA, 'thumbnails': th}))
+
+
+def test_fica_com_as_thumbnails_boas():
+    from tronqueira import embalagem
+    boa = {'texto': ['ELA VOLTOU', 'DE NOITE'], 'cena': 'rua', 'familia': 'x'}
+    ruim = {'texto': ['uma frase longa demais aqui', 'e mais'], 'cena': 'rua', 'familia': 'x'}
+    emb = {'titulo': 'A passageira', 'thumbnails': [boa, ruim, boa], 'capitulos': [1, 2, 3], 'tags': ['a']}
+    r = embalagem.pedir(None, 'EP-X', {'blocos': [{'narracao': 'n'}]}, {}, chamar=None) if False else None
+    import json
+    respostas = iter([emb, emb, {'problemas': []}])
+    orig = embalagem._chamar
+    embalagem._chamar = lambda *a, **k: next(respostas)
+    try:
+        r = embalagem.pedir(None, 'EP-X', {'blocos': [{'narracao': 'n'}]}, {})
+    finally:
+        embalagem._chamar = orig
+    assert r['ok'] and len(r['embalagem']['thumbnails']) == 2 and r['avisos']
+
+
+def _com_respostas(*respostas):
+    it = iter(respostas)
+    orig = embalagem._chamar
+    embalagem._chamar = lambda *a, **k: next(it)
+    return orig
+
+
+def test_promessa_que_o_roteiro_nao_cumpre_reprova_o_titulo():
+    orig = _com_respostas(BOA, {'problemas': [{'campo': 'titulo', 'o_que': 'promete a morte de Ogum, que não acontece'}]},
+                          BOA, {'problemas': [{'campo': 'titulo', 'o_que': 'idem'}]})
+    try:
+        r = embalagem.pedir(None, 'EP-X', {'blocos': [{'narracao': 'n'}]}, {})
+    finally:
+        embalagem._chamar = orig
+    assert not r['ok'] and r['erros'] == ['promessa no título: idem']
+
+
+def test_promessa_numa_thumbnail_descarta_so_ela():
+    p = {'problemas': [{'campo': 'thumbnail 2', 'o_que': 'mostra uma cena que não existe'}]}
+    orig = _com_respostas(BOA, p, BOA, p, {'problemas': []})
+    try:
+        r = embalagem.pedir(None, 'EP-X', {'blocos': [{'narracao': 'n'}]}, {})
+    finally:
+        embalagem._chamar = orig
+    assert r['ok'] and r['embalagem']['thumbnails'] == [BOA['thumbnails'][0], BOA['thumbnails'][2]]
+
+
+def test_conferencia_sem_resposta_valida_nao_aprova():
+    orig = _com_respostas(BOA, None, {'x': 1}, BOA, None, None)
+    try:
+        r = embalagem.pedir(None, 'EP-X', {'blocos': [{'narracao': 'n'}]}, {})
+    finally:
+        embalagem._chamar = orig
+    assert not r['ok'] and 'resposta válida' in r['erros'][0]

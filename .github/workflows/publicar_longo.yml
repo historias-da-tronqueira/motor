@@ -1,0 +1,49 @@
+name: Publicar longo (YouTube)
+on:
+  workflow_dispatch:
+    inputs:
+      episodio:
+        description: "EP-XXXX já VALIDADO, com mídia no release midia-EP-XXXX"
+        required: true
+      quando:
+        description: "publishAt em UTC (19h de Brasília = 22:00Z), ex.: 2026-12-04T22:00:00Z"
+        required: true
+permissions:
+  contents: write
+concurrency:
+  group: publicar-longo
+  cancel-in-progress: false
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ secrets.DADOS_TOKEN || secrets.GITHUB_TOKEN }}
+      YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+      YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+      YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/dados
+        if: env.TRONQUEIRA_REPO_DADOS != github.repository
+        with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_TOKEN }}"}
+      - run: pip install -q requests
+      # Entradas por env, validadas (auditoria de 04/12, S17-02).
+      - env:
+          EPISODIO: ${{ inputs.episodio }}
+          QUANDO: ${{ inputs.quando }}
+        run: |
+          [[ "$EPISODIO" =~ ^EP-[0-9]{4}$ && "$QUANDO" =~ ^[0-9T:Z.+-]{0,30}$ ]] || { echo "entrada inválida"; exit 1; }
+          python scripts/publicar_longo.py "$EPISODIO" "$QUANDO"
+      - env:
+          EPISODIO: ${{ inputs.episodio }}
+          QUANDO: ${{ inputs.quando }}
+        run: |
+          cd "${DADOS_DIR:-.}"
+          git config user.name "tronqueira-bot"
+          git config user.email "historias-da-tronqueira@users.noreply.github.com"
+          git add docs/calendario_lancamento.json
+          git diff --cached --quiet || git commit -m "Calendário: $EPISODIO agendado para $QUANDO"
+          git push

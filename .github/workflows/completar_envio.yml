@@ -1,0 +1,33 @@
+name: Completar envio (miniatura, legenda, sintético, playlist)
+on:
+  workflow_dispatch:
+    inputs:
+      episodio: {required: true}
+      video_id: {required: true}
+      tipo: {required: true, default: longo, description: "longo ou corte"}
+permissions:
+  contents: read
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  completar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/dados
+        if: env.TRONQUEIRA_REPO_DADOS != github.repository
+        with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_TOKEN }}"}
+      - run: pip install -q requests
+      - env:
+          GH_TOKEN: ${{ secrets.DADOS_TOKEN || github.token }}
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          EP: ${{ inputs.episodio }}
+          VID: ${{ inputs.video_id }}
+          TIPO: ${{ inputs.tipo }}
+        run: |
+          case "$EP" in EP-[0-9][0-9][0-9][0-9]) ;; *) exit 1;; esac
+          case "$TIPO" in longo|corte) ;; *) exit 1;; esac
+          case "$VID" in *[!A-Za-z0-9_-]*) exit 1;; esac
+          python3 scripts/completar_envio.py "$EP" "$VID" "$TIPO"

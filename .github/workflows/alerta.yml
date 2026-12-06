@@ -1,0 +1,43 @@
+name: Alerta
+# Quando uma rotina que publica, produz ou vigia as contas falha, abre (ou atualiza) uma issue no repositório.
+# O GitHub manda e-mail ao dono do repositório para cada issue nova e cada comentário: o alerta chega mesmo
+# sem nenhuma sessão do Claude aberta. A issue é fechada à mão (ou pela próxima execução bem-sucedida).
+on:
+  workflow_run:
+    workflows: [Testes, "Publicar Shorts (YouTube)", "Publicar nas redes (Facebook e Instagram)",
+                "Verificação das contas do canal", "Métricas do canal", "Produzir episódio", "Radar de demanda",
+                "Datar publicação", "Importar métricas das redes", "Comentários do canal (YouTube)", "Publicar longo (YouTube)", "Cortes extras em lote"]
+    types: [completed]
+permissions:
+  issues: write
+  actions: read
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  alerta:
+    # Falha de teste num PR é retorno normal de desenvolvimento, conferido no próprio PR: não vira alerta.
+    # Job pulado não gasta minuto; antes, cada teste de PR abria um job de alerta de ~1 min cobrado.
+    if: github.event.workflow_run.event != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.DADOS_TOKEN || github.token }}
+          R: ${{ secrets.REPO_DADOS || github.repository }}
+          NOME: ${{ github.event.workflow_run.name }}
+          RESULTADO: ${{ github.event.workflow_run.conclusion }}
+          URL: ${{ github.event.workflow_run.html_url }}
+          EVENTO: ${{ github.event.workflow_run.event }}
+        run: |
+          titulo="Alerta: $NOME"
+          aberta=$(gh issue list -R "$R" --state open --search "\"$titulo\" in:title" --json number --jq '.[0].number')
+          if [ "$RESULTADO" = "failure" ] || [ "$RESULTADO" = "timed_out" ]; then
+            corpo="A rotina **$NOME** terminou com **$RESULTADO** ($EVENTO).
+
+          Execução: $URL
+
+          O que fazer: nada, se o Claude estiver acompanhando; ele lê esta issue. Se ela continuar aberta por mais de 24 h, peça ao Claude para olhar."
+            if [ -n "$aberta" ]; then gh issue comment "$aberta" -R "$R" --body "$corpo";
+            else gh issue create -R "$R" --title "$titulo" --body "$corpo" --label alerta || gh issue create -R "$R" --title "$titulo" --body "$corpo"; fi
+          elif [ "$RESULTADO" = "success" ] && [ -n "$aberta" ]; then
+            gh issue close "$aberta" -R "$R" --comment "Voltou a funcionar: $URL"
+          fi

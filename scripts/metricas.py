@@ -1,0 +1,85 @@
+"""P9: grava as fotografias D+1/D+7/D+28 e, com --relatorio, abre a issue do relatório semanal."""
+import argparse
+import os
+import sqlite3
+import subprocess
+import sys
+
+from datetime import date, timedelta
+from pathlib import Path
+from urllib.error import URLError
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tronqueira import metricas, youtube  # noqa: E402
+
+
+def gasto_producao(con, hoje: date) -> int:
+    """Gasto do canal no mês corrente, pelo livro-caixa (sem os projetos com teto à parte, como o livro)."""
+    from tronqueira import livro_caixa
+    antigo = con.row_factory
+    con.row_factory = sqlite3.Row
+    try:
+        return livro_caixa.gasto_centavos(con, hoje.replace(day=1).isoformat())
+    except sqlite3.OperationalError:
+        return 0
+    finally:
+        con.row_factory = antigo
+
+
+def relatorio_origem_cortes(con, tk, hoje, get=youtube.get):
+    """Coorte semanal de longos que atingiram D+7, mais dois dias de atraso do Analytics."""
+    ate = hoje - timedelta(days=9)
+    de = ate - timedelta(days=6)
+    longos = con.execute("""SELECT video_id, substr(publicado_em,1,10) FROM videos_canal
+                            WHERE short=0 AND substr(publicado_em,1,10) BETWEEN ? AND ?
+                            ORDER BY publicado_em, video_id""", (de.isoformat(), ate.isoformat())).fetchall()
+    cortes = {r[0] for r in con.execute(
+        "SELECT video_id FROM videos_canal WHERE short=1 AND lower(trim(titulo)) LIKE '%#shorts'")}
+    linhas = ['', '## T2 · origens identificáveis dos longos em D+7', '',
+              f'Coorte publicada de {de} a {ate}. Até 25 origens RELATED_VIDEO por longo. '
+              'Só entram IDs de cortes conhecidos do canal. A cobertura é parcial.']
+    if not longos:
+        return '\n'.join(linhas + ['Nenhum longo elegível nesta coorte.'])
+    for vid, inicio in longos:
+        fim = date.fromisoformat(inicio) + timedelta(days=7)
+        params = {'ids': 'channel==MINE', 'startDate': inicio, 'endDate': fim.isoformat(),
+                  'metrics': 'views', 'dimensions': 'insightTrafficSourceDetail',
+                  'filters': f'video=={vid};insightTrafficSourceType==RELATED_VIDEO',
+                  'sort': '-views', 'maxResults': 25}
+        try:
+            dados = get(youtube.ANALYTICS, params, tk)
+        except (URLError, TimeoutError):
+            linhas.append(f'- {vid}: consulta indisponível.')
+            continue
+        origens = [(origem, views) for origem, views in dados.get('rows', []) if origem in cortes]
+        if origens:
+            for origem, views in origens:
+                linhas.append(f'- {origem} → {vid}: {views} visualizações atribuídas.')
+        else:
+            linhas.append(f'- {vid}: nenhum corte próprio identificado entre as origens retornadas.')
+    return '\n'.join(linhas)
+
+
+def main():
+    a = argparse.ArgumentParser()
+    a.add_argument('--banco', required=True)
+    a.add_argument('--relatorio', action='store_true')
+    args = a.parse_args()
+    Path(args.banco).parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(args.banco)
+    tk = youtube.token_do_canal()
+    hoje = date.today()
+    feitas = metricas.coletar(con, tk, hoje)
+    print('FOTOGRAFIAS', feitas, flush=True)
+    if args.relatorio:
+        md = metricas.relatorio_semanal(con, tk, hoje, gasto_centavos=gasto_producao(con, hoje))
+        md += relatorio_origem_cortes(con, tk, hoje) + '\n'
+        Path('relatorio_semanal.md').write_text(md, encoding='utf-8')
+        print(md)
+        if os.environ.get('GH_TOKEN'):
+            subprocess.run(['gh', 'issue', 'create', '--title', f'Relatório semanal {hoje.isoformat()}',
+                            '--body-file', 'relatorio_semanal.md'], check=True)
+
+
+if __name__ == '__main__':
+    main()

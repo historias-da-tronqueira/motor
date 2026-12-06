@@ -1,0 +1,46 @@
+name: Comentários do canal (YouTube)
+on:
+  workflow_dispatch:
+    inputs:
+      acao:
+        description: "listar | responder | perguntar"
+        required: true
+        default: listar
+      dados:
+        description: "JSON para responder/perguntar (ver scripts/comentarios.py)"
+        required: false
+        default: "[]"
+permissions:
+  contents: read
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  comentarios:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+      YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+      YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+      DADOS: ${{ inputs.dados }}
+      ACAO: ${{ inputs.acao }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/dados
+        if: env.TRONQUEIRA_REPO_DADOS != github.repository
+        with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_TOKEN }}"}
+      - run: pip install -q requests
+      - run: |
+          # Só as três ações conhecidas; o resto é erro (auditoria de 04/12, S13-01 e S13-02).
+          printf '%s' "$DADOS" > /tmp/dados.json
+          case "$ACAO" in
+            listar) python scripts/comentarios.py listar --dias 14 ;;
+            responder|perguntar) python scripts/comentarios.py "$ACAO" /tmp/dados.json ;;
+            *) echo "ação desconhecida"; exit 1 ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: comentarios
+          path: comentarios.json
+          retention-days: 7

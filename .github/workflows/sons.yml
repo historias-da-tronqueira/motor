@@ -1,0 +1,27 @@
+name: Biblioteca de sons (Freesound CC0)
+on:
+  workflow_dispatch:
+    inputs:
+      so:
+        description: "Só estes sons (ex.: ambiente/chuva,efeito/trovao). Vazio = todos"
+        default: ""
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  baixar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/dados
+        if: env.TRONQUEIRA_REPO_DADOS != github.repository
+        with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_TOKEN }}"}
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Baixar e preparar
+        env:
+          FREESOUND_API_KEY: ${{ secrets.FREESOUND_API_KEY }}
+        run: python scripts/baixar_sons.py --saida sons_baixados --so "${{ inputs.so }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sons
+          path: sons_baixados/

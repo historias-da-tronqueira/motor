@@ -1,0 +1,37 @@
+name: Radar de demanda
+on:
+  workflow_dispatch:
+    inputs:
+      limite: {required: false, default: "30", description: "buscas nesta execução (~102 unidades de cota cada)"}
+permissions:
+  contents: write
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  radar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: ./.github/actions/dados
+        if: env.TRONQUEIRA_REPO_DADOS != github.repository
+        with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_TOKEN }}"}
+      - run: bash scripts/estado.sh baixar /tmp/tronqueira.db
+      - env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          LIMITE: ${{ inputs.limite || '30' }}   # 30 x 102 = ~3.100 de 10.000: sobra cota para Shorts, longo e comentários
+        run: |
+          case "$LIMITE" in ''|*[!0-9]*) echo "limite inválido"; exit 1;; esac
+          python3 scripts/radar_demanda.py /tmp/tronqueira.db docs/pesquisas/radar "$LIMITE"
+      - if: always()
+        run: |
+          cd "${DADOS_DIR:-.}"
+          git config user.name "Historias da Tronqueira"
+          git config user.email "historias-da-tronqueira@users.noreply.github.com"
+          git add docs/pesquisas/radar
+          git diff --cached --quiet && exit 0
+          git commit -m "Radar de demanda: nova parcela"
+          for i in 1 2 3; do git pull --rebase -q origin main && git push -q origin main && exit 0; sleep 5; done
+          echo "::error::push do radar falhou 3 vezes"; exit 1

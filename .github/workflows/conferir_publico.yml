@@ -1,0 +1,23 @@
+name: Conferir visibilidade publica
+# Abre o vídeo como visitante sem login (oEmbed + página), para provar que o YouTube não travou o envio.
+on:
+  workflow_dispatch:
+    inputs:
+      videos: {required: true, description: "ids separados por vírgula"}
+permissions:
+  contents: read
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  conferir:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          VIDS: ${{ inputs.videos }}
+        run: |
+          for v in $(echo "$VIDS" | tr ',' ' '); do
+            case "$v" in *[!A-Za-z0-9_-]*) echo "id inválido"; exit 1;; esac
+            o=$(curl -s -o /tmp/o.json -w '%{http_code}' "https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=$v&format=json")
+            p=$(curl -s -A 'Mozilla/5.0' "https://www.youtube.com/watch?v=$v&hl=pt" | grep -o '"playabilityStatus":{"status":"[A-Z_]*"' | head -1)
+            echo "$v oembed=$o $p $(head -c 160 /tmp/o.json)"
+          done

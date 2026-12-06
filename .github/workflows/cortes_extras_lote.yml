@@ -1,0 +1,52 @@
+name: Cortes extras em lote
+on:
+  workflow_dispatch:
+    inputs:
+      episodios:
+        description: "EP-XXXX separados por vírgula, todos VALIDADOS (decisão de 28/11: cortes 4 e 5)"
+        required: true
+permissions:
+  contents: write      # gravar a branch estado e os releases de mídia
+  issues: write
+# nunca duas execuções mexendo no estado ao mesmo tempo
+concurrency:
+  group: estado
+  cancel-in-progress: false
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  produzir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ secrets.DADOS_TOKEN || secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/dados
+        if: env.TRONQUEIRA_REPO_DADOS != github.repository
+        with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_TOKEN }}"}
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - run: pip install -q pillow numpy pytest faster-whisper
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: whisper-small-v1
+      - name: Testes
+        run: python -m pytest -q tests/
+      - name: Baixar o estado
+        run: bash scripts/estado.sh baixar estado/tronqueira.db
+      - name: Cortes extras
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          EPISODIOS: ${{ inputs.episodios }}
+        run: |
+          falhou=0
+          for ep in $(echo "$EPISODIOS" | tr ',' ' '); do
+            case "$ep" in EP-[0-9][0-9][0-9][0-9]) ;; *) echo "episódio inválido: $ep"; exit 1;; esac
+            python scripts/produzir.py --banco estado/tronqueira.db --episodio "$ep" --saida "producao_$ep" --cortes-extras || falhou=1
+          done
+          exit $falhou
+      - name: Gravar o estado
+        if: always()
+        run: bash scripts/estado.sh gravar estado/tronqueira.db

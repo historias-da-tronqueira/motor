@@ -1,0 +1,38 @@
+name: Publicar nas redes (Facebook e Instagram)
+on:
+  # Sem agenda desde 28/11/2026: Facebook e Instagram saem pela rotina do Windsor. A agenda de hora em hora
+  # entrava no grupo "estado" mesmo com o job pulado e podia cancelar uma produção pendente.
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: estado
+  cancel-in-progress: false
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  publicar:
+    if: vars.META_PUBLICACAO_HOMOLOGADA == 'sim'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ secrets.DADOS_TOKEN || secrets.GITHUB_TOKEN }}
+      META_PAGE_TOKEN: ${{ secrets.META_PAGE_TOKEN }}
+      META_PAGE_ID: ${{ secrets.META_PAGE_ID }}
+      META_IG_ID: ${{ secrets.META_IG_ID }}
+      META_APP_ID: ${{ secrets.META_APP_ID }}
+    steps:
+      - name: Sem credenciais da Meta, sai antes de mexer no estado
+        id: cred
+        run: |
+          if [ -n "$META_PAGE_TOKEN" ] && [ -n "$META_PAGE_ID" ] && [ -n "$META_IG_ID" ] && [ -n "$META_APP_ID" ]; then echo ok=1 >> "$GITHUB_OUTPUT"; else echo "sem credenciais da Meta"; fi
+      - if: steps.cred.outputs.ok == '1'
+        uses: actions/checkout@v4
+      - if: steps.cred.outputs.ok == '1'
+        run: pip install -q requests
+      - if: steps.cred.outputs.ok == '1'
+        run: bash scripts/estado.sh baixar estado/tronqueira.db
+      - if: steps.cred.outputs.ok == '1'
+        run: python scripts/publicar_redes.py --banco estado/tronqueira.db --calendario docs/calendario_lancamento.json
+      - if: always() && steps.cred.outputs.ok == '1'
+        run: bash scripts/estado.sh gravar estado/tronqueira.db

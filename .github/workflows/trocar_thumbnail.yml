@@ -1,0 +1,25 @@
+name: Trocar thumbnail
+on:
+  workflow_dispatch:
+    inputs:
+      episodio: {required: true}
+      numero: {required: true}
+      bloco: {required: true}
+      texto: {required: true, description: "linha 1|linha 2"}
+      linha: {required: true, description: "Entidades, Itãs e voduns, Parábolas ou Umbanda Sagrada"}
+permissions:
+  contents: write
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  trocar:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.DADOS_TOKEN || secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/dados
+        if: env.TRONQUEIRA_REPO_DADOS != github.repository
+        with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_TOKEN }}"}
+      - run: pip install -q pillow
+      - run: python scripts/trocar_thumbnail.py "${{ inputs.episodio }}" "${{ inputs.numero }}" "${{ inputs.bloco }}" "${{ inputs.texto }}" "${{ inputs.linha }}"

@@ -1,0 +1,22 @@
+name: Consertar legendas
+on:
+  workflow_dispatch:
+    inputs:
+      episodios: {required: true, description: "EP-0001 EP-0003 ..."}
+permissions:
+  contents: write
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  legendas:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.DADOS_TOKEN || secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/dados
+        if: env.TRONQUEIRA_REPO_DADOS != github.repository
+        with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_TOKEN }}"}
+      - env:
+          EPISODIOS: ${{ inputs.episodios }}
+        run: python3 scripts/consertar_legendas.py $EPISODIOS

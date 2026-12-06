@@ -1,0 +1,34 @@
+name: URL temporaria para o Windsor
+# Imprime a URL assinada (curta, alguns minutos) dos arquivos do release, para o Windsor baixar o vídeo.
+# O repositório continua privado: só quem tem a URL, e só enquanto ela vale, baixa o arquivo.
+on:
+  workflow_dispatch:
+    inputs:
+      episodio: {required: true}
+      arquivos: {required: true, description: "ex.: video_1080p_windsor.mp4,cortes__corte_1.mp4"}
+permissions:
+  contents: read
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  url:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.DADOS_TOKEN || github.token }}
+          EP: ${{ inputs.episodio }}
+          ARQ: ${{ inputs.arquivos }}
+          R: ${{ secrets.REPO_DADOS || github.repository }}
+        run: |
+          set -e
+          case "$EP" in EP-[0-9][0-9][0-9][0-9]) ;; *) exit 1;; esac
+          for a in $(echo "$ARQ" | tr ',' ' '); do
+            id=$(gh api "repos/$R/releases/tags/midia-$EP" --jq ".assets[]|select(.name==\"$a\")|.id")
+            u=$(curl -s -o /dev/null -w '%{redirect_url}' -H "Authorization: Bearer $GH_TOKEN" \
+                -H 'Accept: application/octet-stream' "https://api.github.com/repos/$R/releases/assets/$id")
+            echo "URL $a $u" >> urls.txt
+          done
+          echo "URLs em urls.txt (artefato): o log mascara o parâmetro jwt da URL"
+      - uses: actions/upload-artifact@v4
+        if: env.TRONQUEIRA_REPO_DADOS == github.repository
+        with: {name: urls, path: urls.txt, retention-days: 1}

@@ -1,0 +1,33 @@
+name: Testes
+# Roda a suíte inteira a cada mudança na versão principal e em todo pedido de alteração (PR).
+on:
+  push:
+    branches: [main]
+    paths: ['tronqueira/**', 'scripts/**', 'tests/**', 'requirements.txt', '.github/workflows/testes.yml']
+  pull_request:
+    # PR só de registro (diário, decisões, recibos, pesquisas) não mexe em código: não roda a suíte (~3 min cada).
+    # Nenhum teste nem módulo lê estes arquivos (conferido em 05/12/2026).
+    paths-ignore: ['docs/registros/**', 'docs/DECISOES.md', 'docs/DIARIO_OPERACIONAL.md', 'docs/STATUS_AUTOMACAO.md',
+                   'docs/pesquisas/**']
+permissions:
+  contents: read
+concurrency:
+  group: testes-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: ./.github/actions/dados
+        if: env.TRONQUEIRA_REPO_DADOS != github.repository
+        with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_LEITURA }}"}   # testes: só leitura
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12', cache: pip}
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core >/dev/null
+      - run: pip install -q pillow numpy pytest requests
+      - run: python -m pytest -q tests/

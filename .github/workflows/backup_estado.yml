@@ -1,0 +1,50 @@
+name: Backup do banco de estado
+# Auditoria S17-13/S20-18/S20-34: cópia semanal verificável do banco de estado, com teste de restauração.
+# Sempre: artefato do GitHub (90 dias). Fora do GitHub: se o secret RCLONE_CONF existir, copia para o remoto
+# "externo:" (Google Drive do canal) e restaura de volta de lá para provar que a cópia externa serve.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: backup-estado
+  cancel-in-progress: false
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ secrets.DADOS_TOKEN || secrets.GITHUB_TOKEN }}
+      RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/dados
+        if: env.TRONQUEIRA_REPO_DADOS != github.repository
+        with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_TOKEN }}"}
+      - run: bash scripts/estado.sh baixar estado/tronqueira.db
+      - name: Fotografar e testar a restauração
+        run: |
+          python scripts/backup_estado.py fotografar --banco estado/tronqueira.db --destino backup --origem "$(cat estado/tronqueira.db.base)"
+          m=$(ls backup/*.json); a=$(ls backup/*.db.gz)
+          python scripts/backup_estado.py testar --arquivo "$a" --manifesto "$m" --atual estado/tronqueira.db | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: env.TRONQUEIRA_REPO_DADOS == github.repository
+        with:
+          name: backup-estado
+          path: backup/
+          retention-days: 90
+      - name: Copiar para fora do GitHub e restaurar de lá
+        if: env.RCLONE_CONF != ''
+        run: |
+          sudo apt-get install -y -qq rclone >/dev/null
+          mkdir -p ~/.config/rclone && printf '%s' "$RCLONE_CONF" > ~/.config/rclone/rclone.conf
+          rclone copy backup/ externo:tronqueira-backup/ --checksum
+          mkdir -p /tmp/volta && rclone copy "externo:tronqueira-backup/$(ls backup | grep db.gz)" /tmp/volta/ \
+            && rclone copy "externo:tronqueira-backup/$(ls backup | grep json)" /tmp/volta/
+          python scripts/backup_estado.py testar --arquivo /tmp/volta/*.db.gz --manifesto /tmp/volta/*.json | tee -a "$GITHUB_STEP_SUMMARY"
+          rclone delete externo:tronqueira-backup/ --min-age 400d
+      - name: Sem destino externo
+        if: env.RCLONE_CONF == ''
+        run: echo "AVISO cópia externa não configurada (secret RCLONE_CONF ausente); só o artefato do GitHub foi gravado" | tee -a "$GITHUB_STEP_SUMMARY"

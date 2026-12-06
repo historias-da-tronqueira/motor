@@ -1,0 +1,38 @@
+name: Licenças dos sons e trilhas
+# Auditoria S06-17: confere, arquivo por arquivo, a licença na fonte (API do Freesound) e grava o registro.
+# A conferência sem rede (crédito CC0 + sha256 de todo arquivo) roda nos testes de todo PR.
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: licencas
+  cancel-in-progress: false
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  conferir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: ./.github/actions/dados
+        if: env.TRONQUEIRA_REPO_DADOS != github.repository
+        with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_TOKEN }}"}
+      - run: pip install -q requests
+      - name: Conferir na fonte
+        env:
+          FREESOUND_API_KEY: ${{ secrets.FREESOUND_API_KEY }}
+        run: |
+          python scripts/licencas.py --na-fonte | tee resumo.txt
+          cat resumo.txt >> "$GITHUB_STEP_SUMMARY"
+          python scripts/licencas.py --verificar
+      - name: Gravar o registro
+        run: |
+          cd "${DADOS_DIR:-.}"
+          git config user.name "tronqueira-bot"
+          git config user.email "historias-da-tronqueira@users.noreply.github.com"
+          git add data/licencas_ativos.json
+          git diff --cached --quiet || git commit -m "Licenças: conferência na fonte de $(date -u +%F)"
+          git push

@@ -1,0 +1,26 @@
+name: Candidatas a trilha (Freesound CC0)
+on: workflow_dispatch
+permissions:
+  contents: read
+  actions: read
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  baixar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/dados
+        if: env.TRONQUEIRA_REPO_DADOS != github.repository
+        with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_TOKEN }}"}
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - uses: actions/download-artifact@v4
+        with: {name: piloto, path: piloto2, run-id: 43579455794, github-token: "${{ secrets.DADOS_TOKEN || secrets.GITHUB_TOKEN }}"}
+      - env:
+          FREESOUND_API_KEY: ${{ secrets.FREESOUND_API_KEY }}
+        run: python scripts/baixar_trilhas.py --saida trilhas --voz piloto2/voz/ato2.wav
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trilhas
+          path: trilhas/

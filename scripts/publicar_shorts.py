@@ -1,0 +1,212 @@
+"""Publicador único dos Shorts (decisão de 27/11/2026): agenda 1 corte por dia às 12h (2 por dia, 12h e 18h, a partir de 1/12), depois do longo-pai.
+
+    publicar_shorts.py            # envia o que estreia nos próximos 8 dias (até 6 por execução)
+    publicar_shorts.py --simular  # só monta e grava o plano (agenda_shorts.json), sem enviar
+    publicar_shorts.py --etiquetar [--simular]  # migração: põe a tag da chave nos Shorts antigos reconhecidos pelo
+                                                # título único (sem reenviar nada); com --simular só lista
+
+Lê docs/calendario_lancamento.json (longos com youtube_video_id) e os releases midia-<EP>.
+É idempotente pelo título: o que já está no canal não é reenviado."""
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(RAIZ))
+from tronqueira import shorts, youtube  # noqa: E402
+
+
+def baixar(ep, nome, pasta):
+    subprocess.run(['gh', 'release', 'download', f'midia-{ep}', '-p', nome, '-D', str(pasta), '--clobber'], check=True)
+    return Path(pasta) / nome
+
+
+def envios_do_canal(tk):
+    canal = youtube.get(f'{youtube.API}/channels', {'part': 'contentDetails', 'mine': 'true'}, tk)['items'][0]
+    up = canal['contentDetails']['relatedPlaylists']['uploads']
+    ids, pg = [], None
+    while True:
+        p = {'part': 'contentDetails', 'playlistId': up, 'maxResults': 50, **({'pageToken': pg} if pg else {})}
+        r = youtube.get(f'{youtube.API}/playlistItems', p, tk)
+        ids += [i['contentDetails']['videoId'] for i in r.get('items', [])]
+        pg = r.get('nextPageToken')
+        if not pg:
+            break
+    vids = []
+    for k in range(0, len(ids), 50):
+        r = youtube.get(f'{youtube.API}/videos', {'part': 'snippet,status', 'id': ','.join(ids[k:k + 50])}, tk)
+        vids += r.get('items', [])
+    return vids
+
+
+def dia_do_video(v) -> datetime:
+    """Instante em que o Short estreia (agendado) ou estreou."""
+    quando = v['status'].get('publishAt') or v['snippet']['publishedAt']
+    return datetime.fromisoformat(quando.replace('Z', '+00:00'))
+
+
+def separar_envios(vids):
+    """Shorts no canal: (antigos sem chave: título -> instante, com chave: chave -> instante, recusados)."""
+    ocupados, por_chave, recusados = {}, {}, set()
+    for v in vids:
+        tit = v['snippet']['title']
+        chave = shorts.chave_de_tags(v['snippet'].get('tags'))
+        if not chave and not tit.endswith('#shorts'):
+            continue
+        if v['status'].get('uploadStatus') in ('rejected', 'failed', 'deleted'):
+            recusados.add(chave or tit)
+            continue
+        if chave:
+            por_chave[chave] = dia_do_video(v)
+        else:
+            ocupados[tit] = dia_do_video(v)
+    return ocupados, por_chave, recusados
+
+
+CAMPOS_SNIPPET = ('title', 'description', 'tags', 'categoryId', 'defaultLanguage', 'defaultAudioLanguage')
+
+
+def snippet_com_chave(snippet: dict, chave: str) -> dict:
+    """O videos.update substitui o snippet inteiro: copia todos os campos graváveis e só acrescenta a tag."""
+    novo = {k: snippet[k] for k in CAMPOS_SNIPPET if snippet.get(k) is not None}
+    tags = [t for t in (snippet.get('tags') or []) if not shorts.CHAVE.match(t)]
+    novo['tags'] = tags + [chave]
+    if sum(len(t) + 1 for t in novo['tags']) > 480:
+        raise ValueError(f'tags passariam de 500 caracteres com {chave}')
+    return novo
+
+
+def etiquetar(tk, vids, plano, simular: bool, http=None) -> list:
+    """Shorts antigos (sem tag) que o plano reconheceu pelo título único recebem a tag da chave."""
+    import requests
+    http = http or requests
+    sem_chave = {v['snippet']['title']: v for v in vids
+                 if v['snippet']['title'].endswith('#shorts') and not shorts.chave_de_tags(v['snippet'].get('tags'))}
+    feitos = []
+    for p in plano:
+        v = sem_chave.get(p['titulo'])
+        if not p['enviado'] or v is None:
+            continue
+        novo = snippet_com_chave(v['snippet'], p['chave'])
+        feitos.append({'video_id': v['id'], 'chave': p['chave'], 'titulo': p['titulo']})
+        print(('SIMULADO ' if simular else 'ETIQUETADO ') + f"{v['id']} {p['chave']} {p['titulo']}", flush=True)
+        if simular:
+            continue
+        r = http.put(f'{youtube.API}/videos', params={'part': 'snippet'}, timeout=60,
+                     headers={'Authorization': f'Bearer {tk}', 'Content-Type': 'application/json'},
+                     data=json.dumps({'id': v['id'], 'snippet': novo}))
+        r.raise_for_status()
+        volta = r.json().get('snippet') or {}
+        if shorts.chave_de_tags(volta.get('tags')) != p['chave'] or volta.get('description') != novo.get('description'):
+            raise RuntimeError(f"{v['id']}: o YouTube não devolveu o snippet esperado; parar e conferir no Studio")
+    return feitos
+
+
+TITULO_ALERTA = 'Estoque de Shorts abaixo de 3 dias'
+
+
+def alertar_estoque(est, gh=None):
+    """Abre a issue de alerta quando o estoque total cai abaixo de 3 dias e a fecha quando volta. Uma só aberta por vez
+    (o publicador real roda uma vez por dia; as simulações não alertam)."""
+    gh = gh or (lambda *a, **k: subprocess.run(['gh', 'api', *a], capture_output=True, text=True, check=True, **k).stdout)
+    from tronqueira.config import repo_dados
+    repo = repo_dados()
+    abertas = [i for i in json.loads(gh(f'repos/{repo}/issues?state=open&per_page=50') or '[]')
+               if i.get('title') == TITULO_ALERTA and 'pull_request' not in i]
+    texto = (f"Estoque de Shorts: {est['dias_total']} dias ({est['enviados']} agendados no YouTube e {est['prontos']} cortes "
+             f"prontos, a {est['por_dia']} por dia). Rendimento: {est['rendimento']} cortes aprovados por longo. "
+             'O portão de qualidade não baixa: o que repõe estoque é produzir longos.')
+    if est['abaixo_do_minimo'] and not abertas:
+        gh(f'repos/{repo}/issues', '-f', f'title={TITULO_ALERTA}', '-f', f'body={texto}')
+        return 'aberta'
+    if not est['abaixo_do_minimo'] and abertas:
+        for i in abertas:
+            gh(f"repos/{repo}/issues/{i['number']}/comments", '-f', f'body=Estoque recuperado. {texto}')
+            gh('-X', 'PATCH', f"repos/{repo}/issues/{i['number']}", '-f', 'state=closed')
+        return 'fechada'
+    return None
+
+
+def main():
+    a = argparse.ArgumentParser()
+    a.add_argument('--simular', action='store_true')
+    a.add_argument('--etiquetar', action='store_true')
+    args = a.parse_args()
+    agora = datetime.now(timezone.utc)
+    tk = youtube.token_do_canal()
+    vids = envios_do_canal(tk)
+    ocupados, por_chave, recusados = separar_envios(vids)
+    cal = json.loads((RAIZ / 'docs' / 'calendario_lancamento.json').read_text(encoding='utf-8'))
+    longos, meta_por_ep = [], {}
+    with tempfile.TemporaryDirectory() as tmp:
+        for e in cal:
+            ep = e['episodio']
+            meta = json.loads(baixar(ep, 'metadados.json', tmp).read_text(encoding='utf-8'))
+            try:
+                cortes = json.loads(baixar(ep, 'cortes__cortes.json', tmp).read_text(encoding='utf-8'))
+            except subprocess.CalledProcessError:
+                cortes = []
+            meta_por_ep[ep] = meta
+            longos.append({'episodio': ep, 'data': date.fromisoformat(e['data']), 'video_id': e.get('youtube_video_id'),
+                           'titulo': meta['titulo'],
+                           # n = posição em cortes.json contando os que falharam: a mesma numeração do aprendizado
+                           'cortes': [{'n': n, 'arquivo': c['arquivo'], 'titulo': c.get('titulo')}
+                                      for n, c in enumerate(cortes, 1) if c.get('ok', True)]})
+        plano = shorts.planejar(longos, ocupados, agora, por_chave, recusados)
+        Path('agenda_shorts.json').write_text(json.dumps(plano, ensure_ascii=False, indent=1, default=str), encoding='utf-8')
+        if args.etiquetar:
+            feitos = etiquetar(tk, vids, plano, args.simular)
+            Path('etiquetados.json').write_text(json.dumps(feitos, ensure_ascii=False, indent=1), encoding='utf-8')
+            print(f'{len(feitos)} Shorts antigos ' + ('a etiquetar (simulação)' if args.simular else 'etiquetados'))
+            return
+        est = shorts.estoque(plano, longos, agora)
+        Path('estoque_shorts.json').write_text(json.dumps(est, ensure_ascii=False, indent=1), encoding='utf-8')
+        print(f"ESTOQUE: {est['dias_enviados']} dias já agendados no YouTube, {est['dias_total']} dias contando os "
+              f"{est['prontos']} cortes prontos; rendimento {est['rendimento']} cortes por longo "
+              f"({est['longos_com_cortes']} longos)" + (' — ABAIXO DE 3 DIAS' if est['abaixo_do_minimo'] else ''))
+        if not args.simular:
+            alertar_estoque(est)
+        fila = shorts.a_enviar(plano, agora)
+        quarentena = [p for p in plano if p.get('quarentena')]
+        print(f'{len(plano)} cortes no plano; {sum(p["enviado"] for p in plano)} já no canal; {len(fila)} a enviar agora; '
+              f'{len(quarentena)} em quarentena')
+        for p in plano:
+            marca = '(no canal)' if p['enviado'] else f"(QUARENTENA: {p['quarentena']})" if p.get('quarentena') else ''
+            print(f"  {p['dia']} {p['hora']} {p['episodio']} corte {p['n']} {marca} {p['titulo']}")
+        if args.simular:
+            return
+        resultados = []
+        for p in fila:
+            meta = meta_por_ep[p['episodio']]
+            corpo = {'snippet': {'title': p['titulo'], 'description': p['descricao'],
+                                 'tags': (meta.get('tags') or [])[:10] + ['shorts', p['chave']], 'categoryId': '22',
+                                 'defaultLanguage': 'pt-BR', 'defaultAudioLanguage': 'pt-BR'},
+                     'status': {'privacyStatus': 'private', 'publishAt': p['instante'].isoformat().replace('+00:00', 'Z'),
+                                'selfDeclaredMadeForKids': False, 'containsSyntheticMedia': True,
+                                'embeddable': True, 'license': 'youtube'}}
+            arq = baixar(p['episodio'], f"cortes__{p['arquivo']}", tmp)
+            try:
+                vid = youtube.enviar_video(tk, arq, corpo)
+            except Exception as e:  # noqa: BLE001 — um corte com falha não segura os outros
+                msg = getattr(getattr(e, 'response', None), 'text', str(e))[:300]
+                print('FALHA', p['episodio'], p['n'], msg)
+                resultados.append({**p, 'resultado': 'falha', 'erro': msg})
+                if 'uploadLimitExceeded' in msg or 'quotaExceeded' in msg or 'rateLimit' in msg:
+                    break     # limite: não insistir nesta execução
+                continue
+            st = youtube.get(f'{youtube.API}/videos', {'part': 'status', 'id': vid}, tk)['items'][0]['status']
+            print('ENVIADO', p['episodio'], p['n'], vid, st.get('privacyStatus'), st.get('publishAt'))
+            resultados.append({**p, 'resultado': 'agendado', 'video_id': vid, 'status': st})
+        Path('resultado_shorts.json').write_text(json.dumps(resultados, ensure_ascii=False, indent=1, default=str),
+                                                  encoding='utf-8')
+        if any(r['resultado'] == 'falha' for r in resultados):
+            sys.exit(1)
+
+
+if __name__ == '__main__':
+    main()

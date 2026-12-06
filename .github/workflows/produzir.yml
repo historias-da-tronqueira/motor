@@ -1,0 +1,88 @@
+name: Produzir episódio
+on:
+  workflow_dispatch:
+    inputs:
+      pauta:
+        description: "pauta para um episódio novo (ex.: E43); deixe vazio para retomar"
+        default: ""
+      episodio:
+        description: "episódio a retomar (ex.: EP-0003)"
+        default: ""
+      minutos:
+        description: "duração-alvo; 7 até a monetização (decisão de 24/11)"
+        default: "7"
+      desbloquear:
+        description: "motivo para tirar o episódio de BLOQUEADO (fica registrado); só com episódio"
+        default: ""
+      refazer_imagens:
+        description: "blocos com imagem reprovada para refazer (ex.: 1,9,11); só com episódio"
+        default: ""
+      cortes_extras:
+        description: "sim = só os cortes 4 e 5 de um episódio VALIDADO (decisão de 28/11); só com episódio"
+        default: "nao"
+permissions:
+  contents: write      # gravar a branch estado e os releases de mídia
+  issues: write
+# nunca duas execuções mexendo no estado ao mesmo tempo
+concurrency:
+  group: estado
+  cancel-in-progress: false
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  produzir:
+    runs-on: ubuntu-latest
+    # lote (metade do preço): cada pedido espera até 45 min; o que passar disso para com o estado salvo e é retomado
+    # na execução seguinte. 300 min dá folga para várias esperas sem a execução ser cortada antes de gravar o estado.
+    timeout-minutes: 300
+    env:
+      GH_TOKEN: ${{ secrets.DADOS_TOKEN || secrets.GITHUB_TOKEN }}
+      TRONQUEIRA_ESPERA_LOTE_S: '2700'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/dados
+        if: env.TRONQUEIRA_REPO_DADOS != github.repository
+        with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_TOKEN }}"}
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - run: pip install -q pillow numpy pytest faster-whisper
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: whisper-small-v1
+      - name: Testes
+        run: python -m pytest -q tests/
+      - name: Baixar o estado
+        run: bash scripts/estado.sh baixar estado/tronqueira.db
+      - name: Produzir
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          DESBLOQUEAR: ${{ inputs.desbloquear }}
+          EPISODIO: ${{ inputs.episodio }}
+          PAUTA: ${{ inputs.pauta }}
+          MINUTOS: ${{ inputs.minutos }}
+          REFAZER: ${{ inputs.refazer_imagens }}
+          EXTRAS: ${{ inputs.cortes_extras }}
+        # Entradas por env, validadas, nunca interpoladas no shell (auditoria de 04/12, S17-01).
+        run: |
+          [[ "$EPISODIO" =~ ^(EP-[0-9]{4})?$ && "$PAUTA" =~ ^[A-Z0-9-]{0,8}$ && "$MINUTOS" =~ ^[0-9]{1,2}$ ]] \
+            || { echo "entrada inválida"; exit 1; }
+          if [ -n "$EPISODIO" ]; then alvo=(--episodio "$EPISODIO"); else alvo=(--pauta "$PAUTA"); fi
+          extras=(); if [ "$EXTRAS" = "sim" ]; then extras=(--cortes-extras); fi
+          python scripts/produzir.py --banco estado/tronqueira.db "${alvo[@]}" --minutos "$MINUTOS" --saida producao --refazer-imagens "$REFAZER" --desbloquear "$DESBLOQUEAR" "${extras[@]}"
+      - name: Gravar o estado
+        if: always()
+        run: bash scripts/estado.sh gravar estado/tronqueira.db
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: producao
+          path: |
+            producao/relatorio.json
+            producao/previa_720p.mp4
+            producao/*/roteiro.json
+            producao/*/descricao.txt
+            producao/*/metadados.json
+            producao/*/PUBLICAR.md
+            producao/*/thumbnail_*.jpg
+            producao/*/cortes/corte_*.mp4

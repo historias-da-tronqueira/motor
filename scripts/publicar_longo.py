@@ -1,0 +1,74 @@
+"""Sobe e agenda um episódio longo pelo próprio canal, sem depender do computador do titular.
+
+    publicar_longo.py <EP-XXXX> <publishAt ISO UTC, ex.: 2026-12-04T22:00:00Z>
+
+1. Confere se já existe no canal um vídeo com o mesmo título (não sobe duas vezes).
+2. Sobe video_1080p.mp4 do release midia-<EP> como privado com publishAt, conteúdo sintético declarado e
+   não destinado a crianças.
+3. Roda completar_envio.py (miniatura, legenda, marcação sintética, playlist).
+4. Atualiza docs/calendario_lancamento.json (o workflow faz o commit).
+"""
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(RAIZ))
+sys.path.insert(0, str(RAIZ / 'scripts'))
+from tronqueira import metricas, youtube  # noqa: E402
+from completar_envio import baixar  # noqa: E402
+
+
+def ja_no_canal(tk, titulo: str):
+    canal = youtube.get(f'{youtube.API}/channels', {'part': 'contentDetails', 'mine': 'true'}, tk)['items'][0]
+    envios = canal['contentDetails']['relatedPlaylists']['uploads']
+    r = youtube.get(f'{youtube.API}/playlistItems', {'part': 'snippet', 'playlistId': envios, 'maxResults': 50}, tk)
+    for i in r.get('items', []):
+        if i['snippet']['title'].strip() == titulo.strip():
+            return i['snippet']['resourceId']['videoId']
+    return None
+
+
+def main():
+    ep, quando = sys.argv[1], sys.argv[2]
+    tk = youtube.token_do_canal()
+    with tempfile.TemporaryDirectory() as tmp:
+        meta = json.loads(baixar(ep, 'metadados.json', tmp).read_text(encoding='utf-8'))
+        existente = ja_no_canal(tk, meta['titulo'])
+        if existente:
+            print('JÁ NO CANAL', ep, existente)
+            vid = existente
+        else:
+            try:
+                descricao = baixar(ep, 'descricao.txt', tmp).read_text(encoding='utf-8')
+            except Exception:   # noqa: BLE001
+                descricao = meta['descricao']
+            tags = meta.get('tags') or []
+            if isinstance(tags, str):
+                tags = [t.strip(" '[]") for t in tags.split(',')]
+            corpo = {'snippet': {'title': meta['titulo'], 'description': descricao[:5000], 'tags': tags[:15],
+                                 'categoryId': '22', 'defaultLanguage': 'pt-BR', 'defaultAudioLanguage': 'pt-BR'},
+                     'status': {'privacyStatus': 'private', 'publishAt': quando, 'selfDeclaredMadeForKids': False,
+                                'containsSyntheticMedia': True, 'embeddable': True, 'license': 'youtube'}}
+            arq = baixar(ep, 'video_1080p.mp4', tmp)
+            vid = youtube.enviar_video(tk, arq, corpo)
+            print('ENVIADO', ep, vid, quando)
+    if not existente:   # num reenvio não mexe: a miniatura pode estar na rotação do T1
+        subprocess.run([sys.executable, str(RAIZ / 'scripts' / 'completar_envio.py'), ep, vid, 'longo'], check=True)
+    p = RAIZ / 'docs' / 'calendario_lancamento.json'
+    cal = json.loads(p.read_text(encoding='utf-8'))
+    dia = (metricas.datetime.fromisoformat(quando.replace('Z', '+00:00')) - metricas.timedelta(hours=3)).date().isoformat()
+    item = next((c for c in cal if c['episodio'] == ep), None)
+    if item is None:
+        item = {'episodio': ep}
+        cal.append(item)
+    item.update({'data': dia, 'youtube_video_id': vid, 'titulo': meta['titulo']})
+    cal.sort(key=lambda c: c.get('data') or '')
+    p.write_text(json.dumps(cal, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
+    print(json.dumps(item, ensure_ascii=False))
+
+
+if __name__ == '__main__':
+    main()

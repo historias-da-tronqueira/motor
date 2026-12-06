@@ -1,0 +1,25 @@
+name: Configurar canal
+on:
+  workflow_dispatch:
+    inputs:
+      acao: {required: true, default: ver, description: "ver, aplicar, banner ou vitrine"}
+      agenda: {required: false, default: "nao", description: "sim = inclui a linha da agenda na descrição"}
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  canal:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/dados
+        if: env.TRONQUEIRA_REPO_DADOS != github.repository
+        with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_TOKEN }}"}
+      - env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          ACAO: ${{ inputs.acao }}
+          AGENDA: ${{ inputs.agenda }}
+        run: |
+          case "$ACAO" in ver|aplicar|banner|vitrine) ;; *) echo "acao invalida"; exit 1;; esac
+          if [ "$AGENDA" = "sim" ]; then python3 scripts/configurar_canal.py "$ACAO" --agenda; else python3 scripts/configurar_canal.py "$ACAO"; fi

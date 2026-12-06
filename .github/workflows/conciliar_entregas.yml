@@ -1,0 +1,61 @@
+name: Conciliar entregas nas redes
+# Auditoria S10-03/S10-19: agendado não é publicado. A rotina da noite lê os posts no Metricool e dispara este
+# workflow; ele grava um recibo por post e rede no banco de estado e aponta o que não saiu.
+on:
+  workflow_dispatch:
+    inputs:
+      dados:
+        description: "JSON dos posts do Metricool no período (getScheduledPosts, de preferência compactado)"
+        required: true
+      desde:
+        description: "primeiro dia conferido (AAAA-MM-DD, Brasília); vazio = ontem"
+        default: ""
+      ate:
+        description: "último dia conferido (AAAA-MM-DD, Brasília); vazio = hoje"
+        default: ""
+permissions:
+  contents: write
+concurrency:
+  group: estado
+  cancel-in-progress: false
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  conciliar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ secrets.DADOS_TOKEN || secrets.GITHUB_TOKEN }}
+      DADOS: ${{ inputs.dados }}
+      DESDE: ${{ inputs.desde }}
+      ATE: ${{ inputs.ate }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/dados
+        if: env.TRONQUEIRA_REPO_DADOS != github.repository
+        with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_TOKEN }}"}
+      - name: Validar datas
+        run: |
+          for d in "$DESDE" "$ATE"; do
+            if [ -n "$d" ] && ! [[ "$d" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then echo "data inválida: $d"; exit 1; fi
+          done
+      - run: bash scripts/estado.sh baixar estado/tronqueira.db
+      - run: |
+          printf '%s' "$DADOS" > /tmp/posts.json
+          ARGS=""
+          [ -n "$DESDE" ] && ARGS="$ARGS --desde $DESDE"
+          [ -n "$ATE" ] && ARGS="$ARGS --ate $ATE"
+          python scripts/conciliar_entregas.py --banco estado/tronqueira.db --arquivo /tmp/posts.json $ARGS | tee resumo.txt
+          cat resumo.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Gravar o estado
+        if: success()
+        run: bash scripts/estado.sh gravar estado/tronqueira.db
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: entregas
+          path: |
+            entregas.json
+            problemas.json
+            resumo.txt
+          if-no-files-found: ignore
