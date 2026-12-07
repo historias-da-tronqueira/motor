@@ -75,7 +75,8 @@ def main():
         md = metricas.relatorio_semanal(con, tk, hoje, gasto_centavos=gasto_producao(con, hoje))
         md += relatorio_origem_cortes(con, tk, hoje) + '\n'
         Path('relatorio_semanal.md').write_text(md, encoding='utf-8')
-        print(md)
+        from tronqueira.config import registrar
+        registrar(md, 'relatório semanal: só na issue do repositório dos dados')
         if os.environ.get('GH_TOKEN'):
             from tronqueira.config import repo_dados
             subprocess.run(['gh', 'issue', 'create', '-R', repo_dados(), '--title', f'Relatório semanal {hoje.isoformat()}',

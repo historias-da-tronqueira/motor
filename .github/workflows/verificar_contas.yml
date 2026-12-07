@@ -2,6 +2,8 @@ name: Verificação das contas do canal
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '37 10 * * *'
   push:
     branches: [main]
     paths:

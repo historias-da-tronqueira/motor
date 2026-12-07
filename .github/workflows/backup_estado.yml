@@ -3,6 +3,8 @@ name: Backup do banco de estado
 # Sempre: artefato do GitHub (90 dias). Fora do GitHub: se o secret RCLONE_CONF existir, copia para o remoto
 # "externo:" (Google Drive do canal) e restaura de volta de lá para provar que a cópia externa serve.
 on:
+  schedule:
+    - cron: '17 6 * * 0'        # domingo, 03h17 de Brasília
   workflow_dispatch:
 permissions:
   contents: read

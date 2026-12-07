@@ -22,7 +22,7 @@ from tronqueira import experimentos as X, youtube  # noqa: E402
 
 from tronqueira.alcance_miniaturas import AlcanceMiniaturas  # noqa: E402
 
-from tronqueira.config import repo_dados  # noqa: E402
+from tronqueira.config import registrar, repo_dados  # noqa: E402
 
 
 def _gh(*args) -> bytes:
@@ -53,12 +53,14 @@ def gravar_janela(con, alcance, vid, var, numero, familia, estreia, hoje, simula
         print(f'JANELA {vid} {var}: aguardando relatório de alcance completo', flush=True)
         return
     if simular:                                  # simulação só lê (auditoria S09-20/S12-16)
-        print(f'JANELA {vid} {var} miniatura {numero}: {medidas} (simulação, não gravada)', flush=True)
+        registrar(f'JANELA {vid} {var} miniatura {numero}: {medidas} (simulação, não gravada)',
+                  f'JANELA {vid} {var} miniatura {numero}: medida lida (simulação, não gravada)')
         return
     con.execute('INSERT INTO miniaturas_janelas VALUES (?,?,?,?,?,?,?,?)',
                 (vid, var, numero, familia, ini.isoformat(), fim.isoformat(),
                  *medidas))
-    print(f'JANELA {vid} {var} miniatura {numero}: impressões e CTR {medidas}', flush=True)
+    registrar(f'JANELA {vid} {var} miniatura {numero}: impressões e CTR {medidas}',
+              f'JANELA {vid} {var} miniatura {numero}: impressões e CTR gravados no banco')
 
 
 def main():

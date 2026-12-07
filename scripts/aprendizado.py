@@ -95,7 +95,8 @@ def main():
     con.commit()
     print(f'características: {n_l} longos e {n_s} Shorts atualizados', flush=True)
     if args.resumo:
-        print('\n'.join(A.resumo(con)))
+        from tronqueira.config import registrar
+        registrar('\n'.join(A.resumo(con)), 'resumo do aprendizado: só no repositório dos dados')
 
 
 if __name__ == '__main__':

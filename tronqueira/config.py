@@ -29,3 +29,19 @@ def repo_dados() -> str:
     if not r:
         raise RuntimeError('repositório dos dados desconhecido: defina TRONQUEIRA_REPO_DADOS')
     return r
+
+
+def em_repositorio_publico() -> bool:
+    """True quando o código roda no motor público: o repositório da execução não é o dos dados.
+
+    Log e resumo de execução de repositório público são visíveis para qualquer pessoa; números de audiência, custos e
+    aprendizado do canal só vão para o log no repositório dos dados.
+    """
+    proprio = os.environ.get('GITHUB_REPOSITORY', '')
+    dados = os.environ.get('TRONQUEIRA_REPO_DADOS', '')
+    return bool(proprio and dados and proprio != dados)
+
+
+def registrar(texto: str, no_publico: str = 'detalhe omitido: o log deste repositório é público') -> None:
+    """Imprime `texto` no log; no motor público, imprime só `no_publico`."""
+    print(no_publico if em_repositorio_publico() else texto, flush=True)
