@@ -1,0 +1,45 @@
+name: Diagnóstico
+# Roda os testes e a simulação dos Shorts e grava o fim dos registros numa issue do repositório dos dados
+# (privado), porque o Claude não consegue ler os logs do Actions. Dispara por push num ramo diag/*.
+on:
+  push:
+    branches: ['diag/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  diagnostico:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: ./.github/actions/dados
+        if: env.TRONQUEIRA_REPO_DADOS != github.repository
+        with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_TOKEN }}"}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12', cache: pip}
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core >/dev/null
+      - run: pip install -q pillow numpy pytest requests
+      - name: testes
+        run: python -m pytest -q -rf tests/ > testes.txt 2>&1 || true
+      - name: simulação dos Shorts
+        env:
+          GH_TOKEN: ${{ secrets.DADOS_TOKEN }}
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+        run: python3 scripts/publicar_shorts.py --simular > shorts.txt 2>&1 || true
+      - name: gravar o diagnóstico numa issue do repositório dos dados
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.DADOS_TOKEN }}
+        run: |
+          {
+            echo "Commit do motor: ${GITHUB_SHA}"
+            echo; echo "## Testes (fim do registro)"; echo '```'; tail -n 80 testes.txt 2>/dev/null || echo "(sem saída)"; echo '```'
+            echo; echo "## Simulação dos Shorts (fim do registro)"; echo '```'; tail -n 60 shorts.txt 2>/dev/null || echo "(sem saída)"; echo '```'
+          } > corpo.md
+          gh issue create -R "$TRONQUEIRA_REPO_DADOS" --title "Diagnóstico do motor ${GITHUB_SHA::7}" --body-file corpo.md
