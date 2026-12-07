@@ -22,7 +22,10 @@ from tronqueira import shorts, youtube  # noqa: E402
 
 
 def baixar(ep, nome, pasta):
-    subprocess.run(['gh', 'release', 'download', f'midia-{ep}', '-p', nome, '-D', str(pasta), '--clobber'], check=True)
+    # -R: no motor público o diretório de trabalho é o repositório do código; as mídias moram no dos dados.
+    from tronqueira.config import repo_dados
+    subprocess.run(['gh', 'release', 'download', f'midia-{ep}', '-R', repo_dados(), '-p', nome, '-D', str(pasta),
+                    '--clobber'], check=True)
     return Path(pasta) / nome
 
 

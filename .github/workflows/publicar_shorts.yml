@@ -1,6 +1,8 @@
 name: Publicar Shorts (YouTube)
 # Publicador único dos Shorts (decisão de 27/11/2026). Diário; idempotente pelo título.
 on:
+  schedule:
+    - cron: '23 11 * * *'
   workflow_dispatch:
     inputs:
       simular: {description: "sim = só monta o plano", default: "nao"}

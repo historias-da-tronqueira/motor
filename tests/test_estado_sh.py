@@ -1,4 +1,5 @@
 """estado.sh: grava por cima só do que leu (comparar e trocar, auditoria S17-08) e não cria banco vazio por falha (S17-07)."""
+import os
 import shutil
 import sqlite3
 import subprocess
@@ -10,8 +11,15 @@ SCRIPT = Path(__file__).resolve().parents[1] / 'scripts' / 'estado.sh'
 pytestmark = pytest.mark.skipif(shutil.which('git') is None, reason='git ausente')
 
 
+# Variáveis que apontam o estado.sh para o repositório de dados REAL (o motor público as define no overlay).
+# Os testes rodam só contra os repositórios temporários; herdar uma delas gravou 4 commits de teste na branch
+# `estado` verdadeira em 07/12/2026 (diagnóstico 47830728437).
+_DO_AMBIENTE_REAL = ('ESTADO_GIT', 'ESTADO_BRANCH', 'DADOS_DIR', 'GITHUB_WORKFLOW', 'GITHUB_RUN_ID')
+
+
 def _sh(cwd, *args, check=True):
-    return subprocess.run(['bash', str(SCRIPT), *args], cwd=cwd, capture_output=True, text=True, check=check)
+    env = {k: v for k, v in os.environ.items() if k not in _DO_AMBIENTE_REAL}
+    return subprocess.run(['bash', str(SCRIPT), *args], cwd=cwd, capture_output=True, text=True, check=check, env=env)
 
 
 def _git(cwd, *args):

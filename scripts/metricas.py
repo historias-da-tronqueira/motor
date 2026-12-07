@@ -77,7 +77,8 @@ def main():
         Path('relatorio_semanal.md').write_text(md, encoding='utf-8')
         print(md)
         if os.environ.get('GH_TOKEN'):
-            subprocess.run(['gh', 'issue', 'create', '--title', f'Relatório semanal {hoje.isoformat()}',
+            from tronqueira.config import repo_dados
+            subprocess.run(['gh', 'issue', 'create', '-R', repo_dados(), '--title', f'Relatório semanal {hoje.isoformat()}',
                             '--body-file', 'relatorio_semanal.md'], check=True)
 
 
