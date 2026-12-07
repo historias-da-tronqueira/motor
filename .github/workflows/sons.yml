@@ -22,6 +22,8 @@ jobs:
           FREESOUND_API_KEY: ${{ secrets.FREESOUND_API_KEY }}
         run: python scripts/baixar_sons.py --saida sons_baixados --so "${{ inputs.so }}"
       - uses: actions/upload-artifact@v4
+        # artefato de repositório público é baixável por qualquer conta: só no repositório dos dados (privado)
+        if: env.TRONQUEIRA_REPO_DADOS == github.repository
         with:
           name: sons
           path: sons_baixados/

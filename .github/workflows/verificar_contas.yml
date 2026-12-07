@@ -39,10 +39,14 @@ jobs:
         if: env.TRONQUEIRA_REPO_DADOS != github.repository
         with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_TOKEN }}"}
       - name: Testar as condições de contorno
+        # test_contas.py não vai para o motor público (traz identificadores das contas): roda só o que existe
         run: |
-          python3 -m unittest discover -s tests -p 'test_contas.py' -v
-          python3 -m unittest discover -s tests -p 'test_agenda_youtube.py' -v
+          for t in test_contas.py test_agenda_youtube.py; do
+            if [ -f "tests/$t" ]; then python3 -m unittest discover -s tests -p "$t" -v; else echo "$t ausente neste repositório"; fi
+          done
       - name: Recuperar a última leitura da mesma rotina
+        # o relatório anterior só existe como artefato no repositório dos dados
+        if: env.TRONQUEIRA_REPO_DADOS == github.repository
         env:
           GH_TOKEN: ${{ secrets.DADOS_TOKEN || github.token }}
         run: |
@@ -68,7 +72,8 @@ jobs:
           META_IG_ID: ${{ secrets.META_IG_ID }}
           META_APP_ID: ${{ secrets.META_APP_ID }}
       - name: Guardar o relatório desta execução
-        if: ${{ !cancelled() && hashFiles('relatorio-contas.json') != '' }}
+        # o relatório traz IDs das contas: artefato só no repositório dos dados (privado)
+        if: ${{ !cancelled() && hashFiles('relatorio-contas.json') != '' && env.TRONQUEIRA_REPO_DADOS == github.repository }}
         uses: actions/upload-artifact@v4
         with:
           name: relatorio-contas

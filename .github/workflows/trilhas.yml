@@ -21,6 +21,8 @@ jobs:
           FREESOUND_API_KEY: ${{ secrets.FREESOUND_API_KEY }}
         run: python scripts/baixar_trilhas.py --saida trilhas --voz piloto2/voz/ato2.wav
       - uses: actions/upload-artifact@v4
+        # artefato de repositório público é baixável por qualquer conta: só no repositório dos dados (privado)
+        if: env.TRONQUEIRA_REPO_DADOS == github.repository
         with:
           name: trilhas
           path: trilhas/

@@ -74,7 +74,8 @@ jobs:
         if: always()
         run: bash scripts/estado.sh gravar estado/tronqueira.db
       - uses: actions/upload-artifact@v4
-        if: always()
+        # artefato de repositório público é baixável por qualquer conta: só no repositório dos dados (privado)
+        if: always() && env.TRONQUEIRA_REPO_DADOS == github.repository
         with:
           name: producao
           path: |

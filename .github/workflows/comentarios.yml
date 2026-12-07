@@ -39,7 +39,8 @@ jobs:
             *) echo "ação desconhecida"; exit 1 ;;
           esac
       - uses: actions/upload-artifact@v4
-        if: always()
+        # artefato de repositório público é baixável por qualquer conta: só no repositório dos dados (privado)
+        if: always() && env.TRONQUEIRA_REPO_DADOS == github.repository
         with:
           name: comentarios
           path: comentarios.json

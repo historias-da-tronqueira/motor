@@ -40,7 +40,8 @@ jobs:
           if [ "$ETIQUETAR" = "sim" ] || [ "$ETIQUETAR" = "true" ]; then ARGS="$ARGS --etiquetar"; fi
           python3 scripts/publicar_shorts.py $ARGS
       - uses: actions/upload-artifact@v4
-        if: always()
+        # artefato de repositório público é baixável por qualquer conta: só no repositório dos dados (privado)
+        if: always() && env.TRONQUEIRA_REPO_DADOS == github.repository
         with:
           name: shorts
           path: |
