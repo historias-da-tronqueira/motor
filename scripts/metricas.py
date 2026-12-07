@@ -60,6 +60,32 @@ def relatorio_origem_cortes(con, tk, hoje, get=youtube.get):
     return '\n'.join(linhas)
 
 
+SITE = 'historias-da-tronqueira.github.io'
+
+
+def relatorio_site(con, tk, hoje, get=youtube.get):
+    """T3: quanto o site e os outros endereços externos levam ao canal (origem EXT_URL do YouTube Analytics).
+    O site não tem contador próprio (política: sem cookies nem rastreamento); esta é a medida do que importa:
+    visualizações no YouTube que chegaram por um link do site."""
+    fim = hoje - timedelta(days=2)               # o Analytics atrasa cerca de dois dias
+    ini = fim - timedelta(days=6)
+    linhas = ['', '## T3 · sites externos que trouxeram visualizações', '',
+              f'Semana de {ini} a {fim}. Origem "site externo" do YouTube Analytics, até 10 endereços.']
+    params = {'ids': 'channel==MINE', 'startDate': ini.isoformat(), 'endDate': fim.isoformat(),
+              'metrics': 'views,estimatedMinutesWatched', 'dimensions': 'insightTrafficSourceDetail',
+              'filters': 'insightTrafficSourceType==EXT_URL', 'sort': '-views', 'maxResults': 10}
+    try:
+        rows = get(youtube.ANALYTICS, params, tk).get('rows', [])
+    except (URLError, TimeoutError):
+        return '\n'.join(linhas + ['Consulta indisponível.'])
+    if not rows:
+        return '\n'.join(linhas + ['Nenhuma visualização vinda de site externo na semana.'])
+    do_site = sum(r[1] for r in rows if SITE in str(r[0]))
+    linhas.append(f'**Pelo site do canal: {do_site} visualizações.**')
+    linhas += [f'- {origem}: {views} visualizações, {minutos} min' for origem, views, minutos in rows]
+    return '\n'.join(linhas)
+
+
 def main():
     a = argparse.ArgumentParser()
     a.add_argument('--banco', required=True)
@@ -74,6 +100,7 @@ def main():
     if args.relatorio:
         md = metricas.relatorio_semanal(con, tk, hoje, gasto_centavos=gasto_producao(con, hoje))
         md += relatorio_origem_cortes(con, tk, hoje) + '\n'
+        md += relatorio_site(con, tk, hoje) + '\n'
         Path('relatorio_semanal.md').write_text(md, encoding='utf-8')
         from tronqueira.config import registrar
         registrar(md, 'relatório semanal: só na issue do repositório dos dados')
