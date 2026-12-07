@@ -101,8 +101,11 @@ def montar_dossie(con, pauta_id: str) -> dict:
         fato = limpar_proposicao(c['proposition'], autores)
         item = {'claim_id': c['claim_id'], 'proposicao': fato,
                 # auditoria S03-02: narrative_use 'atribuir' também pede o jeito oral, mesmo com fonte forte
-                'como_usar': ('dizer como versão, do jeito oral'
-                              if c['status'] in ('attested', 'disputed') or atribuir(c['narrative_use'])
+                'como_usar': ('dizer como versão, no próprio trecho' if c['status'] in ('attested', 'disputed')
+                              else 'atribuir no próprio trecho, pela voz de quem estava na cena ou dos jornais da época'
+                              if atribuir(c['narrative_use']) and c['sensitivity'] == 'pessoa_real'
+                              else 'atribuir uma vez no ato (moldura) ou pela voz de quem estava na cena'
+                              if atribuir(c['narrative_use'])
                               else 'pode ser dito como fato'),
                 'cautelas': raw.get('limits_and_cautions'), 'sensibilidade': c['sensitivity'],
                 'obra_autoral': bool(c['protected_narrative'])}

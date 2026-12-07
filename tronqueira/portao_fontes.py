@@ -35,7 +35,15 @@ ORAL = _rx(r'contam', r'conta-se', r'contava', r'contavam', r'dizem', r'diz-se',
            r'na umbanda se', r'no candomble se', r'os mais velhos', r'juram', r'jurava', r'garantem', r'garantia',
            r'acreditam', r'acreditava', r'acreditavam', r'segundo (ele|ela|eles|elas)', r'conforme (ele|ela)',
            r'reza a lenda', r'quem viu', r'quem estava', r'ficou conhecid[ao]', r'ha versoes', r'outra versao',
-           r'numa versao', r'em outra versao', r'uma das versoes')
+           r'numa versao', r'em outra versao', r'uma das versoes',
+           # atribuição de dentro da cena (titular, 07/12/2026: o "dizem" do narrador em todo trecho tira a imersão)
+           r'juravam', r'garantiam', r'os jornais', r'a imprensa', r'falava-se', r'falavam', r'comentava-se',
+           r'comentavam', r'murmuravam', r'sussurravam', r'espalhou-se', r'corria (a noticia|o boato|a historia)')
+# Ressalva de quem comenta a prova (titular, 07/12/2026): a incerteza vai na moldura do ato ou na boca de quem estava
+# na cena; o narrador não fecha a história dizendo que nada se prova.
+RESSALVA = _rx(r'ninguem prova', r'ninguem provou', r'nao ha como (saber|provar|confirmar)', r'nao se pode (provar|confirmar)',
+               r'nao foi possivel (provar|confirmar)', r'nunca se (provou|confirmou)', r'ninguem (confirma|confirmou)',
+               r'nao ha provas?', r'impossivel (provar|confirmar)')
 # Marca de divergência: exigida para afirmação contestada.
 DIVERGENCIA = _rx(r'ha versoes', r'outras versoes', r'outra versao', r'em outra versao', r'ha quem (diga|conte|jure)',
                   r'nem todos', r'cada um conta', r'de outro jeito', r'outros dizem', r'outros contam', r'duas versoes')
@@ -101,6 +109,7 @@ def avaliar(roteiro: dict, claims: dict, autores=()) -> dict:
     autores: sobrenomes de quem escreveu as fontes da pauta; dizer um deles na narração é citar a fonte (R13)."""
     erros, avisos, usadas = [], [], []
     ensinado = {}      # R15: ensinamento (afirmação atribuída a casas ou autores) -> bloco em que foi dito
+    moldura = set()    # atos em que a versão já foi dita do jeito oral (titular, 07/12/2026: uma vez por ato basta)
     rx_autor = _rx(*[re.escape(_norm(a)) for a in autores]) if autores else None
     categoria = roteiro.get('categoria', '')
     pauta = roteiro.get('pauta_id')
@@ -118,6 +127,11 @@ def avaliar(roteiro: dict, claims: dict, autores=()) -> dict:
         if not narr.strip() or not (tela.get('imagem') or '').strip():
             falha(erros, n, 'R0', 'bloco sem narração ou sem descrição da imagem')
             continue
+        if ORAL.search(nn):
+            moldura.add(b.get('ato'))
+        if RESSALVA.search(nn):
+            falha(erros, n, 'R16', f'ressalva de quem comenta a prova ("{RESSALVA.search(nn).group(0)}"): a dúvida vai na '
+                  'moldura do ato ou na boca de quem estava na cena; o narrador guarda o mistério')
         if AULA.search(nn):
             falha(erros, n, 'R11', f'vocabulário de aula na narração ("{AULA.search(nn).group(0)}"): a fonte não é dita')
         if rx_autor and rx_autor.search(nn):
@@ -167,8 +181,13 @@ def avaliar(roteiro: dict, claims: dict, autores=()) -> dict:
             if status == 'attested' and not ORAL.search(nn):
                 falha(erros, n, 'R5', f'{cid} é uma versão de uma casa ou de fonte fraca: diga do jeito oral ("contam", "nas casas se diz")')
             elif status == 'supported' and atribuir(uso) and not ORAL.search(nn):
-                # auditoria S03-02: apoiada, mas a pesquisa pediu que fosse atribuída (é o que alguém conta ou afirma)
-                falha(erros, n, 'R5', f'{cid} deve ser atribuída, não dita como fato: use "contam", "dizem", "segundo ele"')
+                # auditoria S03-02: apoiada, mas a pesquisa pediu que fosse atribuída (é o que alguém conta ou afirma).
+                # Titular, 07/12/2026: a moldura dita uma vez no ato vale para os trechos seguintes do mesmo ato, salvo
+                # fato sobre pessoa real, que se atribui no próprio trecho (de preferência pela voz de quem estava lá).
+                if c.get('sensitivity') == 'pessoa_real' or b.get('ato') not in moldura:
+                    falha(erros, n, 'R5', f'{cid} deve ser atribuída, não dita como fato: pela boca de quem estava na cena '
+                          '("a plateia jurava", "os jornais falavam") ou pela moldura do ato ("é assim que contam")'
+                          + (' — pessoa real: no próprio trecho' if c.get('sensitivity') == 'pessoa_real' else ''))
             if c.get('protected_narrative') and (len(narr.split()) > LIMITE_PALAVRAS_OBRA_AUTORAL or not ORAL.search(nn)):
                 falha(erros, n, 'R6', f'{cid} vem de obra autoral protegida: só uma menção curta, sem recontar a trama')
             sens = c.get('sensitivity')

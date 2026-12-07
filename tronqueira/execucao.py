@@ -28,7 +28,12 @@ OUTRO_ESTILO = _rx(r'sepia', r'fotografi\w*', r'foto', r'fotorrealis\w*', r'pret
                    r'3d', r'cartoon', r'aquarela', r'realista')
 # Uma imagem parada mostra um instante; câmera e passagem de tempo são do render.
 TEMPO_OU_CAMERA = _rx(r'depois', r'em seguida', r'entao', r'comeca a', r'comecando a', r'se transforma', r'em sequencia',
-                      r'corte para', r'a camera', r'camera', r'zoom', r'ao longo', r'lentamente', r'aos poucos',
+                      r'corte para', r'zoom',
+                      # câmera como MOVIMENTO ou ponto de vista; a câmera como OBJETO da cena (estúdio de TV, E43) é permitida
+                      r'camera (se )?(aproxima\w*|afasta\w*|gira\w*|sobe|desce|acompanha\w*|segue|recua\w*|avanca\w*|'
+                      r'passeia|corta|revela\w*|foca\w*|desliza\w*|move\w*|percorre\w*|viaja|mostra)',
+                      r'movimento de camera', r'camera lenta', r'camera na mao', r'(ponto de vista|olhar) da camera',
+                      r'plano.sequencia', r'travelling', r'ao longo', r'lentamente', r'aos poucos',
                       r'ate se', r'pouco a pouco', r'gradualmente')
 # A imagem nunca mostra meio ou cena de suicídio, nem corpo ferido.
 CENA_PROIBIDA = _rx(r'corda', r'enforc\w*', r'lac\w+ no pescoco', r'corpo pendurado', r'pendurad[oa]',
