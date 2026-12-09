@@ -273,6 +273,8 @@ def _reescrever(con, ep, pauta, rot, versao, minutos, erros, chamar):
                            saida_do_ato(minutos, a), chamar)
             atos[a - 1] = (resp or {}).get('blocos') or atos[a - 1]
     ok = not erros_portoes
+    from . import microarcos
+    microarcos.atualizar(novo_rot)
     if ok:
         novo_rot['descricao_fontes'] = descricao_fontes(con, portao['claims_usadas'])
         if con.execute("SELECT 1 FROM claims WHERE pauta_id = ? AND sensitivity = 'suicidio'", (pauta,)).fetchone():

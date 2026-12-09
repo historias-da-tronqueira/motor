@@ -504,3 +504,36 @@ def test_conferencia_de_fatos_no_revisor():
     claims = {'CLM-E25-006': {'proposition': 'Meyer situa Antônia em Recife por volta de 1718.'}}
     blocos = _json.loads(pedido(rot, [], claims))['roteiro']['blocos']
     assert blocos[0]['afirmacoes'] == ['Meyer situa Antônia em Recife por volta de 1718.'] and blocos[1]['afirmacoes'] == []
+
+
+def test_microarcos_sombra_planeja_sem_chamadas_extras(con, monkeypatch):
+    from tronqueira import microarcos
+    monkeypatch.setenv('TRONQUEIRA_MICROARCOS', 'shadow')
+    ep = episodio(con, 'E43')
+    candidato = {'id': 'M1', 'ato': 2, 'tipo_gancho': 'conflito',
+                 **{k: 'texto de planejamento' for k in microarcos.CAMPOS_TEXTO},
+                 'claim_ids': ['CLM-E43-002']}
+    a2 = ato2()
+    for b, papel in zip(a2['blocos'], ('abertura', 'progressao', 'progressao', 'recompensa')):
+        b['microarco'] = {'id': 'M1', 'papel': papel}
+    modelo = bom(escaleta=[{**ESCALETA, microarcos.CHAVE: [candidato]}], ato_2=[a2])
+    r = gerar_roteiro(con, ep, minutos=2, chamar=modelo)
+    assert r['ok'], r
+    assert len(ops(con)) == 4
+    assert 'planejamento_microarcos' in modelo.de('escaleta')[0]
+    assert any('microarcos planejados' in l for l in modelo.de('ato 2')[0]['lembretes'])
+    corpo = json.loads(con.execute('SELECT body_json FROM script_versions').fetchone()[0])
+    assert corpo[microarcos.CHAVE]['mapeamentos'][0]['blocos'] == [3, 6]
+    assert corpo['descricao_fontes'].startswith('Fontes desta história:')
+
+
+def test_microarco_invalido_nao_produz_reescrita_nem_burla_portao(con, monkeypatch):
+    from tronqueira import microarcos
+    monkeypatch.setenv('TRONQUEIRA_MICROARCOS', 'shadow')
+    ep = episodio(con, 'E43')
+    modelo = bom(escaleta=[{**ESCALETA, microarcos.CHAVE: [{'id': 'M1', 'claim_ids': ['INVENTADO']}]}])
+    r = gerar_roteiro(con, ep, minutos=2, chamar=modelo)
+    assert r['ok'] and len(ops(con)) == 4
+    assert modelo.de('ato 2')[0]['escaleta'][microarcos.CHAVE] == []
+    corpo = json.loads(con.execute('SELECT body_json FROM script_versions').fetchone()[0])
+    assert corpo[microarcos.CHAVE]['plano']['estado'] == 'invalido'

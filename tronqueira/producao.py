@@ -277,6 +277,8 @@ def _cortar(con, ep, rot, cenas, pasta, guarda, chamar, centrar) -> dict:
         return {'ok': False, 'erros': r['erros']}
     # revisão cega antes de gastar a montagem (S08-01): o reprovado não vira corte
     aprovados, reprovados = revisao_corte.filtrar(con, ep, rot, r['cortes'], chamar or modelos.chamar)
+    from . import microarcos
+    observacao = microarcos.observar_timeline(rot, tl, cortes.DUR_MIN, cortes.DUR_MAX)
     (pasta / 'cortes').mkdir(exist_ok=True)
     feitos = []
     for n, c in enumerate(aprovados, 1):
@@ -289,9 +291,12 @@ def _cortar(con, ep, rot, cenas, pasta, guarda, chamar, centrar) -> dict:
                           pasta / 'video_1080p.mp4', idx, pasta / 'cortes' / f'corte_{n}.mp4')
         feitos.append({**m, 'titulo': c.get('titulo'), 'capa': c.get('capa'),
                        'blocos': [c['bloco_inicial'], c['bloco_final']], 'revisao': c['revisao']['parecer']})
+        if observacao is not None:
+            feitos[-1]['microarco_planejado_v1'] = microarcos.identificar(observacao, c)
     (pasta / 'cortes' / 'cortes.json').write_text(json.dumps(feitos, ensure_ascii=False, indent=1), encoding='utf-8')
     guarda.guardar(pasta, [f"cortes/{f['arquivo']}" for f in feitos if f['ok']] + ['cortes/cortes.json'])
     return {'ok': all(f['ok'] for f in feitos), 'cortes': feitos,
+            **({'microarcos_sombra': observacao} if observacao is not None else {}),
             'reprovados_na_revisao': [{'blocos': [c['bloco_inicial'], c['bloco_final']], 'titulo': c.get('titulo'),
                                        'erros': c['revisao']['erros']} for c in reprovados]}
 
