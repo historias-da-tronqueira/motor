@@ -18,7 +18,7 @@ CTAS = {
     "seguir": ("SIGA PARA MAIS", "HISTÓRIAS", "Siga para conhecer outras histórias."),
     "comentar": ("VOCÊ JÁ CONHECIA", "ESTA HISTÓRIA?", "Você já conhecia esta história? Conte nos comentários."),
     "livro": ("CONHEÇA O LIVRO", "LINK NO PERFIL", "Conheça o Livro vol. 1 pelo link no perfil."),
-    "parceiro": ("OFERTA DE PARCEIRO", "LINK NO PERFIL", "Publicidade: conheça a oferta do parceiro pelo link no perfil. Podemos receber comissão."),
+    "parceiro": ("PUBLICIDADE", "LINK NO PERFIL", "Publicidade: conheça a oferta do parceiro pelo link no perfil. Podemos receber comissão."),
 }
 COMERCIAIS = ("livro", "parceiro")
 PLATAFORMAS = ("instagram", "facebook", "youtube", "tiktok")

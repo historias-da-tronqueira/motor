@@ -10,7 +10,7 @@ import math
 import os
 from statistics import mean
 
-from . import microarcos, revisao_corte
+from . import growth, microarcos, revisao_corte
 
 RUBRICA = "growth-narrativa-v1"
 PESOS = {"gancho": 25, "autonomia": 20, "conflito": 20,
@@ -140,6 +140,11 @@ def conferir_pacote(pacote, custodia):
     chave = custodia.get('chave')
     if not isinstance(chave, dict) or set(chave) != {i['id'] for i in pacote['itens']}:
         raise ValueError('chave e pacote não correspondem')
+    for item in pacote['itens']:
+        c = chave[item['id']]
+        if (c.get('id') != _digest([c['episodio'], *c['blocos'], item['narracao']])
+                or c.get('duracao_s') != item['duracao_s']):
+            raise ValueError('chave diverge da faixa/narração selada')
     return chave
 
 
@@ -259,6 +264,7 @@ def calibrar(lote, chave, resultados, vinculos):
     """Retrospectiva descritiva: união explícita e auditável; nunca ajusta pesos.
     Vínculos são atestados pelo custodiante (não verificados pela função).
     """
+    growth.validar(lote)
     if lote.get("tipo") != "snapshot_descritivo" or lote.get("fonte") != "muse":
         raise ValueError("este benchmark só aceita lote descritivo Muse")
     if set(chave) != set(resultados):

@@ -282,9 +282,9 @@ def legenda_ass(palavras_no_tempo: list, capa: list, total: float, *, cta_code='
         linhas = [l.upper() for l in capa if l]
         txt = linhas[0] + (('\\N' + amarelo + linhas[1]) if len(linhas) > 1 else '')
         ev.append(f'Dialogue: 1,{_t(0)},{_t(CAPA_S)},Capa,,0,0,0,,{{\\fad(0,300)}}{txt}')
-    convite = '\\\\N'.join(growth_conversao.texto_video(cta_code))
+    convite = '\\N'.join(growth_conversao.texto_video(cta_code))
     ev.append(f'Dialogue: 1,{_t(total - CONVITE_S)},{_t(total)},Convite,,0,0,0,,'
-              f'{{\\\\fad(300,0)}}{convite}')
+              f'{{\\fad(300,0)}}{convite}')
     return cab + '\n'.join(ev) + '\n'
 
 

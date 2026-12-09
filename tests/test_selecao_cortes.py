@@ -44,6 +44,11 @@ def test_pool_blindagem_e_deduplicacao():
     assert p == S.pacote_cego(list(reversed(r["candidatos"])), "sal-privado-teste")[0]
     custodia = S.selar(p, chave, [], r['excluidos'])
     assert S.conferir_pacote(p, custodia) == chave
+    trocado = copy.deepcopy(custodia)
+    ids = list(trocado['chave'])
+    trocado['chave'][ids[0]], trocado['chave'][ids[1]] = trocado['chave'][ids[1]], trocado['chave'][ids[0]]
+    with pytest.raises(ValueError):
+        S.conferir_pacote(p, trocado)
     alterado = copy.deepcopy(p)
     alterado['itens'][0]['narracao'] += ' alteração'
     with pytest.raises(ValueError):
@@ -85,8 +90,9 @@ def test_calibracao_sem_inventar_vinculos_ou_aprender():
     rot, tl, cortes = fixture()
     p, chave = S.pacote_cego(S.catalogar(rot, tl, cortes)["candidatos"], "sal-privado-teste")
     r = S.pontuar(p, [parecer(i, n) for i in p["itens"] for n in ("A", "B")])
-    l = {"tipo": "snapshot_descritivo", "fonte": "muse",
-         "registros": [{"registro_id": "local-1", "metricas": {"views": 100, "skip_3s_pct": 30,
+    l = {"schema": 1, "lote_id": "teste", "data_referencia": "2026-12-08",
+         "tipo": "snapshot_descritivo", "fonte": "muse",
+         "registros": [{"plataforma": "instagram", "registro_id": "local-1", "metricas": {"views": 100, "skip_3s_pct": 30,
                        "duracao_s": 70, "tempo_medio_s": 35}}]}
     out = S.calibrar(l, chave, r, [])
     assert out["n_vinculados"] == 0 and out["correlacoes"]["views"]["score"]["rho"] is None
