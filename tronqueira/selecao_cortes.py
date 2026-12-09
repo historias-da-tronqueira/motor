@@ -133,6 +133,20 @@ def pacote_cego(candidatos, sal):
     return {"rubrica": RUBRICA, "itens": sorted(itens, key=lambda x: x["id"])}, chave
 
 
+def conferir_pacote(pacote, custodia):
+    """Confere integridade local; hash não substitui custódia independente nem assinatura."""
+    if custodia.get('digest_pacote') != _digest(pacote):
+        raise ValueError('pacote diverge do selado')
+    chave = custodia.get('chave')
+    if not isinstance(chave, dict) or set(chave) != {i['id'] for i in pacote['itens']}:
+        raise ValueError('chave e pacote não correspondem')
+    return chave
+
+
+def selar(pacote, chave, fontes, excluidos):
+    return {'digest_pacote': _digest(pacote), 'chave': chave, 'fontes': fontes, 'excluidos': excluidos}
+
+
 def pontuar(pacote, pareceres):
     """Dois avaliadores declaradamente distintos; desacordo exige arbitragem externa.
     Toda nota traz evidência textual literal e justificativa. Sem imputação.
@@ -192,8 +206,10 @@ def recomendar(chave, resultados):
         r = resultados[bid]
         if r["estado"] != "comparavel":
             continue
-        if not any(v["gate"] == "aprovado" for v in c["variantes"]):
-            fila.append({"id": bid, "score": r["score"]})
+        gates = [v['gate'] for v in c['variantes']]
+        if 'aprovado' not in gates:
+            fila.append({"id": bid, "score": r["score"],
+                         "estado_gate": 'reprovado' if 'reprovado' in gates else 'pendente'})
             continue
         if r["score"] >= LIMIAR_EXPERIMENTAL and r["notas"]["gancho"] >= 3 and r["notas"]["autonomia"] >= 3:
             por_ep.setdefault(c["episodio"], []).append((bid, c["blocos"], r["score"]))
@@ -208,7 +224,11 @@ def recomendar(chave, resultados):
         melhor = min(opcoes, key=lambda g: (-sum(x[2] for x in g), tuple(x[0] for x in g)))
         selecionados[ep] = [x[0] for x in melhor]
     return {"modo": "simulacao", "limiar_provisorio": LIMIAR_EXPERIMENTAL,
-            "selecionados": selecionados, "fila_de_revisao": sorted(fila, key=lambda x: (-x["score"], x["id"])),
+            "selecionados": selecionados,
+            "embalagens_com_parecer_aprovado": {bid: [v.get('hash_embalagem') for v in chave[bid]['variantes']
+                                                    if v['gate'] == 'aprovado']
+                                                for ids in selecionados.values() for bid in ids},
+            "fila_de_revisao": sorted(fila, key=lambda x: (-x["score"], x["id"])),
             "autoriza_publicacao": False}
 
 

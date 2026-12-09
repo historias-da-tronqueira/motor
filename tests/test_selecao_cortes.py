@@ -42,6 +42,12 @@ def test_pool_blindagem_e_deduplicacao():
     assert "EP-SINTETICO" not in json.dumps(p) and "planejado" not in json.dumps(p)
     assert len(chave) == 2
     assert p == S.pacote_cego(list(reversed(r["candidatos"])), "sal-privado-teste")[0]
+    custodia = S.selar(p, chave, [], r['excluidos'])
+    assert S.conferir_pacote(p, custodia) == chave
+    alterado = copy.deepcopy(p)
+    alterado['itens'][0]['narracao'] += ' alteração'
+    with pytest.raises(ValueError):
+        S.conferir_pacote(alterado, custodia)
 
 
 def test_nota_dois_avaliadores_e_selecao_sem_burlar_gate():
