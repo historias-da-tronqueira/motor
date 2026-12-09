@@ -16,7 +16,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from . import continuidade, direcao_arte, experimentos, modelos
+from . import continuidade, direcao_arte, experimentos, microarcos, modelos
 from .db import agora
 from .estados import mudar_estado
 from .livro_caixa import operacao
@@ -147,7 +147,7 @@ def _sistema(formato) -> str:
             + json.dumps(formato, ensure_ascii=False, indent=1))
 
 
-def pedido_escaleta(dossie, estrutura, abertura, minutos):
+def pedido_escaleta(dossie, estrutura, abertura, minutos, *, microarcos_ativos=False):
     alvo = minutos * PALAVRAS_POR_MINUTO
     usuario = {'tarefa': 'escaleta',
                'instrucao': 'Planeje a história antes de escrever. Fidelidade total à premissa do dossiê.',
@@ -156,7 +156,11 @@ def pedido_escaleta(dossie, estrutura, abertura, minutos):
                'abertura': {'tipo': abertura, 'como_funciona': ABERTURAS.get(abertura, '')},
                'tamanho': {'minutos': minutos, 'palavras': alvo,
                            'atos': [{'ato': i + 1, 'palavras': int(alvo * p)} for i, p in enumerate(PESO_ATOS)]}}
-    return _sistema(FORMATO_ESCALETA), json.dumps(usuario, ensure_ascii=False)
+    formato = FORMATO_ESCALETA
+    if microarcos_ativos:
+        formato = {**formato, microarcos.CHAVE: [microarcos.FORMATO]}
+        usuario['planejamento_microarcos'] = microarcos.REGRAS
+    return _sistema(formato), json.dumps(usuario, ensure_ascii=False)
 
 
 def palavras_do_ato(minutos, ato):
@@ -201,7 +205,11 @@ def pedido_ato(dossie, escaleta, ato, minutos, fim_anterior=None, erros=None, ve
         variavel['instrucao'] = 'Reescreva este ato corrigindo TODOS os erros. Mantenha o que está certo.'
         variavel['versao_anterior_do_ato'] = versao_anterior
         variavel['erros_a_corrigir'] = erros
-    return _sistema({'blocos': [FORMATO_BLOCO]}), modelos.json_com_trecho_fixo(fixo, variavel)
+    formato = FORMATO_BLOCO
+    if microarcos.candidatos_ato(escaleta, ato):
+        formato = {**formato, 'microarco': microarcos.FORMATO_MARCA}
+        lembretes.append(microarcos.lembrete_ato())
+    return _sistema({'blocos': [formato]}), modelos.json_com_trecho_fixo(fixo, variavel)
 
 
 # ---------------- conferências ----------------
@@ -347,12 +355,14 @@ def gerar_roteiro(con, episode_id: str, modelo: str = 'claude-sonnet-5-5', minut
     versao = con.execute('SELECT COUNT(*) FROM script_versions WHERE episode_id = ?', (episode_id,)).fetchone()[0] + 1
     pre = f'{episode_id}:roteiro:v{versao}'
 
-    sistema, usuario = pedido_escaleta(dossie, estrutura, abertura, minutos)
+    modo_microarcos = microarcos.ativo()
+    sistema, usuario = pedido_escaleta(dossie, estrutura, abertura, minutos, microarcos_ativos=modo_microarcos)
     escaleta = _chamar(con, f'{pre}:escaleta', modelo, sistema, usuario, 4000, chamar)
     if not escaleta:
         mudar_estado(con, episode_id, 'FALHA', 'escaleta inválida')
         return {'ok': False, 'estado': 'FALHA', 'motivo': 'escaleta inválida'}
 
+    escaleta, plano_microarcos = microarcos.preparar_escaleta(escaleta, dossie, modo_microarcos)
     direcao = direcao_arte.decidir(escaleta, ATOS)   # continuísta: tom de luz por ato, sem chamar modelo
 
     atos, historico, erros_ato = [None] * ATOS, [], {}
@@ -384,6 +394,8 @@ def gerar_roteiro(con, episode_id: str, modelo: str = 'claude-sonnet-5-5', minut
             break
 
     ok = not erros
+    if plano_microarcos is not None:
+        microarcos.atualizar(rot, plano_microarcos, PALAVRAS_POR_MINUTO)
     rot['descricao_fontes'] = descricao_fontes(con, portao['claims_usadas']) if ok else None
     if ok and con.execute("SELECT 1 FROM claims WHERE pauta_id = ? AND sensitivity = 'suicidio'", (ep['pauta_id'],)).fetchone():
         rot['aviso_descricao'] = AVISO_APOIO
@@ -427,6 +439,7 @@ def reaproveitar_roteiro(con, episode_id: str, minutos: int) -> dict:
     rot['descricao_fontes'] = descricao_fontes(con, portao['claims_usadas'])
     if con.execute("SELECT 1 FROM claims WHERE pauta_id = ? AND sensitivity = 'suicidio'", (pauta,)).fetchone():
         rot['aviso_descricao'] = AVISO_APOIO
+    microarcos.atualizar(rot)
     resultado = dict(anterior, ok=True, erros=[], avisos=portao['avisos'], claims_usadas=portao['claims_usadas'],
                      reaproveitado={'em': agora(), 'regras_antes': sorted({e['regra'] for e in anterior.get('erros') or []})})
     con.execute('UPDATE script_versions SET body_json = ?, gate_result = ? WHERE script_id = ?',

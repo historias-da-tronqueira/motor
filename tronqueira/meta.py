@@ -123,10 +123,14 @@ def reel_instagram(arquivo, legenda: str, cfg: dict | None = None, http=None, es
                            data={'creation_id': cont, 'access_token': tk}))['id']
 
 
-def legenda_corte(titulo_corte: str, titulo_episodio: str, hashtags: list | None = None) -> str:
+def legenda_corte(titulo_corte: str, titulo_episodio: str, hashtags: list | None = None, *,
+                  cta_code='canal', plataforma='instagram') -> str:
     """Texto curto dos Reels: o gancho do corte, onde está a história inteira, o aviso de IA e as hashtags."""
     partes = [titulo_corte.strip(), '', f'A história completa: "{titulo_episodio.strip()}", na página e no canal '
               'Histórias da Tronqueira.']
+    if cta_code != 'canal':
+        from .growth_conversao import texto_legenda
+        partes = [titulo_corte.strip(), '', texto_legenda(cta_code, plataforma)]
     if hashtags:
         partes += ['', ' '.join(hashtags)]
     return '\n'.join(partes)
