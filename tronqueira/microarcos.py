@@ -82,13 +82,17 @@ def validar_plano(bruto, dossie, atos=3):
 def preparar_escaleta(escaleta, dossie, solicitado):
     """Mantém só plano validado no contexto dos atos; nunca encaminha proposta inválida."""
     if not solicitado:
-        return escaleta, None
+        # Uma chave inesperada do modelo não pode ativar o recurso.
+        return {k: v for k, v in escaleta.items() if k != CHAVE}, None
     plano = validar_plano(escaleta.get(CHAVE), dossie)
     return {**escaleta, CHAVE: plano["candidatos"]}, plano
 
 
 def candidatos_ato(escaleta, ato):
-    return [c for c in (escaleta.get(CHAVE) or []) if isinstance(c, dict) and c.get("ato") == ato]
+    candidatos = escaleta.get(CHAVE)
+    if not isinstance(candidatos, list):
+        return []
+    return [c for c in candidatos if isinstance(c, dict) and c.get("ato") == ato]
 
 
 def lembrete_ato():
@@ -178,6 +182,8 @@ def observar_timeline(rot, tl, dur_min, dur_max):
         return {"estado": "timeline_incompativel", "candidatos": []}
     tempos = []
     for c in cenas:
+        if not isinstance(c, dict):
+            return {"estado": "timeline_incompativel", "candidatos": []}
         a, d = c.get("inicio"), c.get("duracao_s")
         if any(type(v) not in (int, float) or not math.isfinite(v) for v in (a, d)) or a < 0 or d <= 0:
             return {"estado": "timeline_incompativel", "candidatos": []}

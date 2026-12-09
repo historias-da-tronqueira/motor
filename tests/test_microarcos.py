@@ -33,6 +33,8 @@ def test_plano_ausente_vazio_e_legado():
     assert M.validar_plano([], DOS)["estado"] == "sem_candidatos"
     e = {"titulo": "legado"}
     assert M.preparar_escaleta(e, DOS, False) == (e, None)
+    assert M.preparar_escaleta({**e, M.CHAVE: [candidato()]}, DOS, False) == (e, None)
+    assert M.candidatos_ato({M.CHAVE: 123}, 2) == []
     rot = {"blocos": blocos()}
     assert M.atualizar(rot) == rot and M.CHAVE not in rot
     assert M.observar_timeline(rot, {}, 61, 90) is None
