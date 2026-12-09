@@ -20,7 +20,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import modelos, render
+from . import growth_conversao, modelos, render
 from .roteiro import _chamar
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -256,7 +256,7 @@ def _grupos(palavras: list, maximo=3) -> list:
     return grupos
 
 
-def legenda_ass(palavras_no_tempo: list, capa: list, total: float) -> str:
+def legenda_ass(palavras_no_tempo: list, capa: list, total: float, *, cta_code='canal') -> str:
     """palavras_no_tempo: [(palavra, ini, fim)] já no tempo do corte. A palavra dita fica amarela."""
     cab = (
         '[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 2\n\n'
@@ -282,8 +282,9 @@ def legenda_ass(palavras_no_tempo: list, capa: list, total: float) -> str:
         linhas = [l.upper() for l in capa if l]
         txt = linhas[0] + (('\\N' + amarelo + linhas[1]) if len(linhas) > 1 else '')
         ev.append(f'Dialogue: 1,{_t(0)},{_t(CAPA_S)},Capa,,0,0,0,,{{\\fad(0,300)}}{txt}')
+    convite = '\\\\N'.join(growth_conversao.texto_video(cta_code))
     ev.append(f'Dialogue: 1,{_t(total - CONVITE_S)},{_t(total)},Convite,,0,0,0,,'
-              f'{{\\fad(300,0)}}A HISTÓRIA COMPLETA\\NESTÁ NO CANAL')
+              f'{{\\\\fad(300,0)}}{convite}')
     return cab + '\n'.join(ev) + '\n'
 
 
@@ -325,7 +326,7 @@ def montar(cenas: list, tl: dict, video_longo: Path, corte: dict, destino: Path,
             base = tl['cenas'][k]['inicio'] - t0
             palavras += [(p, base + a, base + f) for p, a, f in (cenas[k].get('palavras') or [])]
         ass = tmp / 'legenda.ass'
-        ass.write_text(legenda_ass(palavras, corte.get('capa'), total), encoding='utf-8')
+        ass.write_text(legenda_ass(palavras, corte.get('capa'), total, cta_code=corte.get('cta_code', 'canal')), encoding='utf-8')
         destino = Path(destino)
         render._run(['ffmpeg', '-y', '-v', 'error', '-i', str(video), '-ss', f'{t0:.3f}', '-t', f'{total:.3f}', '-i', str(video_longo),
                      '-filter_complex', f"[0:v]subtitles={ass}:fontsdir={FONTES}[v];"
@@ -407,4 +408,5 @@ def checar_legenda(palavras: list, total: float) -> list:
 def indices(rot: dict, corte: dict) -> dict:
     ordens = [b['ordem'] for b in rot['blocos']]
     return {'i': ordens.index(int(corte['bloco_inicial'])), 'j': ordens.index(int(corte['bloco_final'])),
-            'capa': corte.get('capa'), 'titulo': corte.get('titulo')}
+            'capa': corte.get('capa'), 'titulo': corte.get('titulo'),
+            **({'cta_code': corte['cta_code']} if 'cta_code' in corte else {})}

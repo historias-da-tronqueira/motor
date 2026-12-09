@@ -57,7 +57,10 @@ def titulo_short(titulo_corte: str) -> str:
     return titulo_corte.strip()[:100 - len(sufixo)].rstrip() + sufixo
 
 
-def descricao_short(titulo_longo: str, video_pai: str | None) -> str:
+def descricao_short(titulo_longo: str, video_pai: str | None, *, cta_code='canal') -> str:
+    if cta_code != 'canal':
+        from .growth_conversao import texto_legenda
+        return texto_legenda(cta_code, 'youtube')
     linhas = [f'A história completa está no canal: {titulo_longo}']
     if video_pai:
         linhas.append(f'Assista: https://youtu.be/{video_pai}')
