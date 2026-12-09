@@ -150,7 +150,8 @@ def montar_short(ep: dict, corte: dict, n: int, total_blocos: int, video: dict, 
 # ---------------- outras redes ----------------
 
 CAMPOS_REDES = ('views', 'alcance', 'curtidas', 'comentarios', 'compartilhamentos', 'salvamentos',
-                'tempo_medio_s', 'assistiu_tudo', 'impressoes')
+                'tempo_medio_s', 'assistiu_tudo', 'impressoes', 'viewers', 'duracao_s',
+                'skip_3s_pct', 'seguidores_atribuidos', 'nao_seguidores_pct', 'origem_reels_pct')
 
 
 def importar(con, registros: list, dia: str) -> int:
@@ -232,8 +233,12 @@ def dia_brasilia(publicado_em: str) -> date:
     return (instante.astimezone(timezone.utc) + timedelta(hours=BRASILIA)).date()
 
 
-def dataset_redes(con, dias_desde: int = 7) -> list:
-    """Fotografia mais próxima de D+dias_desde de cada post das outras redes, com características do episódio."""
+def dataset_redes(con, dias_desde: int = 7, *, tolerancia_dias: int | None = None) -> list:
+    """Fotografia mais próxima; tolerancia_dias=0 exige D+n civil exato. None mantém legado."""
+    if tolerancia_dias is not None:
+        if (type(tolerancia_dias) is not int or tolerancia_dias < 0
+                or type(dias_desde) is not int or dias_desde < 0):
+            raise ValueError('janela inválida')
     preparar(con)
     melhores = {}
     for plat, pid, dia, pub, ep, corte, formato, dados in con.execute(
@@ -243,7 +248,11 @@ def dataset_redes(con, dias_desde: int = 7) -> list:
         idade = (date.fromisoformat(dia) - dia_brasilia(pub)).days
         chave = (plat, pid)
         dist = abs(idade - dias_desde)
-        if chave not in melhores or dist < melhores[chave][0]:
+        if tolerancia_dias is not None and (idade < 0 or dist > tolerancia_dias):
+            continue
+        empate = (tolerancia_dias is not None and chave in melhores
+                  and dist == melhores[chave][0] and idade < melhores[chave][1]['idade'])
+        if chave not in melhores or dist < melhores[chave][0] or empate:
             melhores[chave] = (dist, {'plataforma': plat, 'post_id': pid, 'idade': idade, 'episodio': ep,
                                       'corte': corte, 'formato': formato, **json.loads(dados)})
     return [v for _, v in melhores.values()]
