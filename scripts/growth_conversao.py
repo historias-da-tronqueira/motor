@@ -24,12 +24,19 @@ def main():
     q = s.add_parser("planejar")
     q.add_argument("--entrada", required=True)
     q.add_argument("--saida", required=True)
+    q = s.add_parser("previa")
+    for k in ("plano", "publication-id", "titulo-corte", "titulo-longo", "saida"):
+        q.add_argument("--" + k, required=True)
+    q.add_argument("--video-pai")
     q = s.add_parser("avaliar")
     for k in ("plano", "recibos", "snapshots", "coortes", "saida"):
         q.add_argument("--" + k, required=True)
     a = p.parse_args()
     if a.acao == "planejar":
         gravar(a.saida, G.planejar(ler(a.entrada)))
+    elif a.acao == "previa":
+        gravar(a.saida, G.preparar_publicacao(ler(a.plano), a.publication_id,
+                                            a.titulo_corte, a.titulo_longo, a.video_pai))
     else:
         plano = ler(a.plano)
         gravar(a.saida, {"kind": plano["kind"], "plan_sha256": plano["plan_sha256"],

@@ -111,8 +111,8 @@ def validar_destino(d, codigo, plataforma, quando):
         raise ValueError("homologação fora da validade")
     u = _url(d.get("url"))
     modo = d.get("tracking")
-    if modo not in ("native", "owned_utm", "none"):
-        raise ValueError("modo de rastreamento desconhecido")
+    if modo not in ("native", "owned_utm"):
+        raise ValueError("piloto comercial requer rastreamento autorizado")
     if codigo == "parceiro" and modo != "native":
         raise ValueError("parceiro usa exclusivamente link nativo autorizado")
     if modo == "owned_utm":
@@ -154,7 +154,9 @@ def planejar(p):
     if arms["A"]["cta"] == arms["B"]["cta"]:
         raise ValueError("teste CTA requer braços distintos")
     pares, ids, criativos = {}, set(), set()
-    for u in p.get("units", []):
+    if not isinstance(p.get("units"), list) or any(not isinstance(u, dict) for u in p["units"]):
+        raise ValueError("lista de unidades obrigatória")
+    for u in p["units"]:
         pid, par, criativo = map(_id, (u.get("publication_id"), u.get("pair_id"), u.get("creative_id")))
         plat, quando = u.get("platform"), _dt(u.get("scheduled_at"))
         if plat not in PLATAFORMAS or quando <= selo or pid in ids or (plat, criativo) in criativos:
@@ -202,6 +204,29 @@ def conferir_plano(p):
     if p != planejar(p["input"]):
         raise ValueError("plano divergente do contrato selado")
     return {u["publication_id"]: u for u in p["publications"]}
+
+
+def preparar_publicacao(p, publication_id, titulo_corte, titulo_longo, video_pai=None):
+    """Prévia coordenada para render e legenda; não envia, agenda ou autentica o destino."""
+    units = conferir_plano(p)
+    u = units.get(publication_id)
+    if u is None:
+        raise ValueError("publicação fora do plano")
+    _texto(titulo_corte)
+    _texto(titulo_longo)
+    codigo, plat = u["cta_code"], u["platform"]
+    # Importação tardia evita dependência circular com os adaptadores de render.
+    if plat == "youtube":
+        from .shorts import descricao_short
+        legenda = descricao_short(titulo_longo, video_pai, cta_code=codigo)
+    else:
+        from .meta import legenda_corte
+        legenda = legenda_corte(titulo_corte, titulo_longo, cta_code=codigo, plataforma=plat)
+    return {"publication_id": publication_id, "plan_sha256": p["plan_sha256"],
+            "platform": plat, "asset_variant": u["asset_variant"],
+            "render_kwargs": {"cta_code": codigo}, "overlay": u["overlay"],
+            "caption": legenda, "proposed_url": u["proposed_url"],
+            "destination_id": u["destination_id"], "autoriza_publicacao": False}
 
 
 def _taxa(m, nome):
@@ -267,10 +292,13 @@ def avaliar_social(p, recibos, snapshots):
     for u in units.values():
         pares.setdefault(u["pair_id"], {})[u["arm"]] = u
     grupos = {}
+    fontes_plat = {}
+    for pid, dia, fonte in resultados:
+        fontes_plat.setdefault((units[pid]["platform"], dia), set()).add(fonte)
     for par, ab in pares.items():
         a, b = ab["A"], ab["B"]
         for dia in (1, 7):
-            fontes = {f for pid, dd, f in resultados if dd == dia and pid in (a["publication_id"], b["publication_id"])}
+            fontes = fontes_plat.get((a["platform"], dia), set())
             for fonte in fontes:
                 x = resultados.get((a["publication_id"], dia, fonte))
                 y = resultados.get((b["publication_id"], dia, fonte))
@@ -284,6 +312,8 @@ def avaliar_social(p, recibos, snapshots):
                    for (plat, dia, fonte), g in sorted(grupos.items())]
     return {"primary_metric": p["primary_metric"], "n_planejadas": len(units),
             "n_publicadas_com_recibo": len(por_id), "n_snapshots": len(resultados),
+            "cobertura_dias": {str(d): {"unidades_com_valor": len({pid for pid, dia, f in resultados if dia == d and resultados[(pid, dia, f)] is not None}),
+                                       "unidades_planejadas": len(units)} for d in (1, 7)},
             "n_pares_planejados": len(pares), "comparacoes": comparacoes, "autoriza_promocao": False}
 
 
@@ -312,6 +342,10 @@ def avaliar_economia(p, coortes):
             if type(c.get(k)) is not bool:
                 raise ValueError("atestações econômicas obrigatórias")
         clicks = _int(c.get("eligible_clicks"))
+        clientes = _int(c.get("validated_first_customers"))
+        pedidos = _int(c.get("validated_orders"))
+        if clicks is not None and clientes is not None and clientes > clicks:
+            raise ValueError("clientes iniciais acima dos cliques elegíveis da coorte")
         receita = _int(c.get("net_earnings_cents"), signed=True)
         caixa = _int(c.get("net_cash_received_cents"), signed=True)
         pagos = _int(c.get("cash_expenses_cents"))
@@ -324,7 +358,10 @@ def avaliar_economia(p, coortes):
         out.append({"cohort_id": cid, "destination_id": did, "scope": "destino",
                     "start": c["start"], "end": c["end"], "as_of": c["as_of"],
                     "status": "conciliado_declarado" if valido else "inconclusivo",
-                    "eligible_clicks": clicks, "net_earnings_cents": receita,
+                    "eligible_clicks": clicks, "validated_first_customers": clientes,
+                    "validated_orders": pedidos,
+                    "first_customer_rate": clientes / clicks if valido and clientes is not None and clicks not in (None, 0) else None,
+                    "net_earnings_cents": receita,
                     "net_cash_received_cents": caixa,
                     "epc_cents": receita / clicks if valido and receita is not None and clicks not in (None, 0) else None,
                     "contribution_cents": contribuicao,

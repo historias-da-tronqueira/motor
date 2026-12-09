@@ -48,6 +48,9 @@ def test_rota_comercial_e_utm_sem_falsa_atribuicao():
     with pytest.raises(ValueError):
         G.planejar(e)
     d["url"] = "https://example.org/livro"
+    d["tracking"] = "none"
+    with pytest.raises(ValueError):
+        G.planejar(e)
     d["tracking"] = "native"
     assert next(x for x in G.planejar(e)["publications"] if x["arm"] == "B")["proposed_url"] == d["url"]
     for u in e["units"]:
@@ -74,6 +77,8 @@ def test_social_janela_exata_pareada_e_null():
           for r in rs]
     out = G.avaliar_social(p, rs, ss)
     assert out["comparacoes"][0]["mediana_B_menos_A"] == 20 and not out["autoriza_promocao"]
+    assert out["cobertura_dias"]["1"]["unidades_com_valor"] == 2
+    assert out["cobertura_dias"]["7"]["unidades_com_valor"] == 0
     ss[0]["metrics"]["seguidores_atribuidos"] = None
     assert G.avaliar_social(p, rs, ss)["comparacoes"][0]["n_pares"] == 0
     ss[0]["scope"] = "conta"
@@ -94,6 +99,7 @@ def coorte(p):
             "regra_atribuicao": "regra-teste", "start": "2026-12-11T00:00:00-03:00",
             "end": "2026-12-20T00:00:00-03:00", "as_of": "2026-12-30T00:00:00-03:00",
             "verified": True, "mature": True, "coverage_complete": True, "eligible_clicks": 100,
+            "validated_first_customers": 2, "validated_orders": 3,
             "net_earnings_cents": 5000, "net_cash_received_cents": 1000, "cash_expenses_cents": 500,
             "costs": {"aquisicao": 100, "operacao": 200, "tributos_nao_descontados": 0, "trabalho": 500}}
 
@@ -103,6 +109,7 @@ def test_economia_centavos_caixa_maturacao_e_sem_dupla_contagem():
     c = coorte(p)
     a = G.avaliar_economia(p, [c])["coortes"][0]
     assert a["contribution_cents"] == 4200 and a["epc_cents"] == 50 and a["cash_roi"] == 1
+    assert a["first_customer_rate"] == .02 and a["validated_orders"] == 3
     assert not a["atribuicao_por_publicacao"] and not a["atribuicao_causal_ao_experimento"]
     c["costs"]["trabalho"] = None
     assert G.avaliar_economia(p, [c])["coortes"][0]["contribution_cents"] is None
@@ -131,3 +138,14 @@ def test_adaptadores_preservam_legado_e_um_cta():
         cortes.legenda_ass([], [], 70, cta_code="{\\pos(1,1)}")
     assert cortes.indices({"blocos": [{"ordem": 1}]},
                           {"bloco_inicial": 1, "bloco_final": 1, "cta_code": "seguir"})["cta_code"] == "seguir"
+
+
+def test_previa_deriva_render_e_legenda_do_mesmo_plano():
+    p = G.planejar(entrada(True))
+    b = next(x for x in p["publications"] if x["arm"] == "B")
+    a = G.preparar_publicacao(p, b["publication_id"], "corte", "longo")
+    assert a["render_kwargs"] == {"cta_code": "livro"} and "Livro vol. 1" in a["caption"]
+    assert a["plan_sha256"] == p["plan_sha256"] and a["asset_variant"] == b["asset_variant"]
+    assert not a["autoriza_publicacao"]
+    with pytest.raises(ValueError):
+        G.preparar_publicacao(p, "fora", "corte", "longo")
