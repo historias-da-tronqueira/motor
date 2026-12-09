@@ -295,8 +295,21 @@ def _cortar(con, ep, rot, cenas, pasta, guarda, chamar, centrar) -> dict:
             feitos[-1]['microarco_planejado_v1'] = microarcos.identificar(observacao, c)
     (pasta / 'cortes' / 'cortes.json').write_text(json.dumps(feitos, ensure_ascii=False, indent=1), encoding='utf-8')
     guarda.guardar(pasta, [f"cortes/{f['arquivo']}" for f in feitos if f['ok']] + ['cortes/cortes.json'])
+    # Somente observação, sem novos pareceres, renumeração ou alteração do resultado.
+    from . import selecao_cortes
+    if selecao_cortes.ativo():
+        try:
+            pool = selecao_cortes.catalogar({**rot, 'episode_id': ep}, tl, aprovados + reprovados)
+            resumo_pool = {'n_candidatos': len(pool['candidatos']), 'n_excluidos': len(pool['excluidos']),
+                           'n_planejados': sum(any(o.startswith('planejado:') for o in c['origens'])
+                                               for c in pool['candidatos'])}
+        except (ValueError, TypeError, KeyError, IndexError):
+            resumo_pool = {'estado': 'incompativel'}
+    else:
+        resumo_pool = None
     return {'ok': all(f['ok'] for f in feitos), 'cortes': feitos,
             **({'microarcos_sombra': observacao} if observacao is not None else {}),
+            **({'selecao_sombra': resumo_pool} if resumo_pool is not None else {}),
             'reprovados_na_revisao': [{'blocos': [c['bloco_inicial'], c['bloco_final']], 'titulo': c.get('titulo'),
                                        'erros': c['revisao']['erros']} for c in reprovados]}
 

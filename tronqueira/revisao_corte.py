@@ -47,7 +47,7 @@ def pedido(narracao: list, titulo: str, capa) -> str:
 
 def valido(p) -> bool:
     return (isinstance(p, dict) and all(isinstance(p.get(k), bool) for k in PERGUNTAS)
-            and isinstance(p.get('nota'), (int, float)))
+            and type(p.get('nota')) in (int, float) and p['nota'] in (1, 2, 3, 4, 5))
 
 
 def julgar(p: dict) -> list:
