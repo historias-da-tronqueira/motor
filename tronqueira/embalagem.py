@@ -154,6 +154,32 @@ def conferir_promessa(con, ep, emb, rot, tentativa, chamar) -> list:
     return erros
 
 
+TAMANHO_TEXTO = re.compile(r'^thumbnail \d: (\d+ palavras em|linha com mais de 16)')
+SISTEMA_ENCURTAR = (
+    'Você reescreve só o texto de thumbnails de YouTube. Cada texto novo tem de 2 a 4 palavras NO TOTAL (conte), em 1 '
+    'ou 2 linhas de até 14 caracteres cada, em maiúsculas, e mantém a ideia do original: consequência, segredo ou '
+    'proibição. Exemplos válidos: ["PAGOU", "O PREÇO"], ["NÃO ENTREGUE"], ["ELA VOLTOU", "DE NOITE"]. Sem saudação '
+    'ritual. Responda só com JSON: {"textos": {"<número>": ["LINHA 1", "LINHA 2"]}}.')
+
+
+def encurtar_textos(con, ep, thumbs: list, numeros: set, chamar=modelos.chamar) -> list:
+    """Último recurso quando só o tamanho do texto reprova (EP-0013, 04/12/2026: as três thumbnails vieram com 5 e 6
+    palavras nas duas tentativas). Uma chamada curta reescreve só esses textos; cena e família ficam. Quem decide se
+    passou é o portão de sempre."""
+    pedido = json.dumps({'tarefa': 'encurtar_thumbnails', 'textos': {str(i): thumbs[i - 1].get('texto') for i in sorted(numeros) if i <= len(thumbs)}},
+                        ensure_ascii=False)
+    r = _chamar(con, f'{ep}:embalagem:encurtar', MODELO, SISTEMA_ENCURTAR, pedido, 400, chamar)
+    novos = (r or {}).get('textos') if isinstance(r, dict) else None
+    if not isinstance(novos, dict):
+        return thumbs
+    saida = []
+    for i, th in enumerate(thumbs, 1):
+        t = novos.get(str(i))
+        ok = isinstance(t, list) and all(isinstance(x, str) for x in t)
+        saida.append({**th, 'texto': [x.strip() for x in t]} if i in numeros and ok else th)
+    return saida
+
+
 def pedir(con, ep, rot, pauta: dict, protege_menor=False, pessoas=(), chamar=modelos.chamar,
           chamar_revisor=None) -> dict:
     """Pede a embalagem ao Sonnet e confere a forma e a promessa; com erro, pede de novo uma vez com a lista."""
@@ -178,8 +204,15 @@ def pedir(con, ep, rot, pauta: dict, protege_menor=False, pessoas=(), chamar=mod
     if all(e.startswith('thumbnail ') or e.endswith('thumbnails (são 3)') for e in erros):
         thumbs = emb.get('thumbnails') or []
         ruins = {int(m.group(1)) for e in erros for m in [re.match(r'thumbnail (\d)', e)] if m}
-        boas = [th for i, th in enumerate(thumbs, 1)
-                if i not in ruins and not checar({**emb, 'thumbnails': [th, th, th]}, protege_menor, pessoas)]
+        def _boas(ths, fora):
+            return [th for i, th in enumerate(ths, 1)
+                    if i not in fora and not checar({**emb, 'thumbnails': [th, th, th]}, protege_menor, pessoas)]
+        boas = _boas(thumbs, ruins)
+        # Nenhuma serve e o defeito é só o tamanho do texto: uma chamada curta reescreve esses textos.
+        if not boas and ruins and all(TAMANHO_TEXTO.search(e) for e in erros):
+            emb = {**emb, 'thumbnails': encurtar_textos(con, ep, thumbs, ruins, chamar)}
+            thumbs = emb['thumbnails']
+            boas = _boas(thumbs, set())
         if boas:
             reduzida = {**emb, 'thumbnails': boas}
             promessa = conferir_promessa(con, ep, reduzida, rot, 'final', revisor)

@@ -218,7 +218,7 @@ def test_texto_da_embalagem_reprovado_para_antes_de_pagar_voz_e_imagens(tmp_path
     ruim = {**EMB, 'thumbnails': [{**t, 'texto': ['Cinco palavras demais', 'aqui']} for t in EMB['thumbnails']]}
 
     def embalador_ruim(modelo, sistema, usuario, max_saida):
-        assert json.loads(usuario)['tarefa'] == 'embalagem'
+        assert json.loads(usuario)['tarefa'] in ('embalagem', 'encurtar_thumbnails')   # o encurtar também erra aqui
         return ruim, {'input_tokens': 2000, 'output_tokens': 500}
 
     api = ApiFalsa()

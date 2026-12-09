@@ -109,3 +109,40 @@ def test_conferencia_sem_resposta_valida_nao_aprova():
     finally:
         embalagem._chamar = orig
     assert not r['ok'] and 'resposta válida' in r['erros'][0]
+
+
+def test_texto_longo_nas_tres_thumbnails_e_encurtado_numa_chamada_curta():
+    # EP-0013 (04/12/2026): 5 e 6 palavras nas três thumbnails, nas duas tentativas; o episódio parou já renderizado.
+    longa = {'texto': ['ELE NÃO SABIA', 'O QUE PEDIU'], 'cena': 'rua', 'familia': 'x'}
+    emb = {'titulo': 'A passageira', 'thumbnails': [longa, longa, longa], 'capitulos': [1, 2, 3], 'tags': ['a']}
+    curtos = {'textos': {'1': ['PAGOU', 'O PREÇO'], '2': ['NÃO PEÇA'], '3': ['ERA TARDE', 'DEMAIS']}}
+    orig = _com_respostas(emb, emb, curtos, {'problemas': []})
+    try:
+        r = embalagem.pedir(None, 'EP-X', {'blocos': [{'narracao': 'n'}]}, {})
+    finally:
+        embalagem._chamar = orig
+    assert r['ok'], r
+    assert [th['texto'] for th in r['embalagem']['thumbnails']] == [['PAGOU', 'O PREÇO'], ['NÃO PEÇA'], ['ERA TARDE', 'DEMAIS']]
+    assert all(th['cena'] == 'rua' for th in r['embalagem']['thumbnails'])
+
+
+def test_encurtar_que_ainda_erra_continua_reprovando():
+    longa = {'texto': ['ELE NÃO SABIA', 'O QUE PEDIU'], 'cena': 'rua', 'familia': 'x'}
+    emb = {'titulo': 'A passageira', 'thumbnails': [longa, longa, longa], 'capitulos': [1, 2, 3], 'tags': ['a']}
+    orig = _com_respostas(emb, emb, {'textos': {'1': ['AINDA COM CINCO', 'PALAVRAS AQUI']}})
+    try:
+        r = embalagem.pedir(None, 'EP-X', {'blocos': [{'narracao': 'n'}]}, {})
+    finally:
+        embalagem._chamar = orig
+    assert not r['ok']
+
+
+def test_erro_de_saudacao_nao_chama_o_encurtar():
+    ruim = {'texto': ['LAROYÊ', 'EXU'], 'cena': 'rua', 'familia': 'x'}
+    emb = {'titulo': 'A passageira', 'thumbnails': [ruim, ruim, ruim], 'capitulos': [1, 2, 3], 'tags': ['a']}
+    orig = _com_respostas(emb, emb)          # uma terceira chamada esgotaria o iterador (StopIteration)
+    try:
+        r = embalagem.pedir(None, 'EP-X', {'blocos': [{'narracao': 'n'}]}, {})
+    finally:
+        embalagem._chamar = orig
+    assert not r['ok']
