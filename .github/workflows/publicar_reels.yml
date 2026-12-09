@@ -1,0 +1,56 @@
+name: Publicar Reels (Instagram e Facebook)
+# Publicador próprio da Meta (09/12/2026), no lugar da rotina do Windsor: segue data/agenda_shorts_manual.json e publica
+# às 12h07 e 18h07 de Brasília. Só publica com a variável META_PUBLICACAO_HOMOLOGADA = sim no repositório; sem ela,
+# o agendamento só confere as contas e lista o que sairia. Grupo próprio ("redes"), para não cancelar produção
+# pendente no grupo "estado"; a guarda contra post repetido é a leitura das legendas na própria conta.
+on:
+  schedule:
+    - cron: '9 15 * * *'     # 12h09 de Brasília
+    - cron: '9 21 * * *'     # 18h09 de Brasília
+  workflow_dispatch:
+    inputs:
+      modo:
+        description: "conferir = só lê as contas e lista o que sairia; publicar = publica o que venceu"
+        default: conferir
+permissions:
+  contents: read
+concurrency:
+  group: redes
+  cancel-in-progress: false
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  reels:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ secrets.DADOS_TOKEN || secrets.GITHUB_TOKEN }}
+      META_PAGE_TOKEN: ${{ secrets.META_PAGE_TOKEN }}
+      META_PAGE_ID: ${{ secrets.META_PAGE_ID }}
+      META_IG_ID: ${{ secrets.META_IG_ID }}
+      META_APP_ID: ${{ secrets.META_APP_ID }}
+      HOMOLOGADA: ${{ vars.META_PUBLICACAO_HOMOLOGADA }}
+      MODO: ${{ inputs.modo || 'agendado' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/dados
+        if: env.TRONQUEIRA_REPO_DADOS != github.repository
+        with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_TOKEN }}"}
+      - run: pip install -q requests
+      - run: bash scripts/estado.sh baixar estado/tronqueira.db
+      - name: Conferir ou publicar
+        run: |
+          if [ "$HOMOLOGADA" = "sim" ] && [ "$MODO" != "conferir" ]; then
+            python scripts/publicar_reels.py --banco estado/tronqueira.db --agenda data/agenda_shorts_manual.json \
+              --registro docs/registros/distribuicao.md
+          else
+            echo "modo conferir (META_PUBLICACAO_HOMOLOGADA=${HOMOLOGADA:-vazio}, modo=$MODO): nada será publicado"
+            python scripts/publicar_reels.py --banco estado/tronqueira.db --agenda data/agenda_shorts_manual.json --conferir
+          fi
+      - name: Gravar estado e registro
+        if: always() && env.HOMOLOGADA == 'sim' && env.MODO != 'conferir'
+        run: |
+          bash scripts/estado.sh gravar estado/tronqueira.db || echo "estado não gravado (outro escritor): a conta continua sendo a guarda"
+          cd "${DADOS_DIR:-.}"
+          git add docs/registros/distribuicao.md
+          git diff --cached --quiet || { git commit -m "Distribuição: Reels publicados pelo motor"; git pull --rebase -q; git push; }

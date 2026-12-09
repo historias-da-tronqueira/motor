@@ -1,0 +1,247 @@
+"""Publica os Reels do Instagram e do Facebook pela API oficial da Meta, seguindo a agenda dos Shorts.
+
+Substitui a rotina do Windsor, que rodava em sessões do Claude e parou quando a cota acabou (07 a 09/12/2026). Roda
+no motor, sem gastar cota do Claude:
+- a fila é data/agenda_shorts_manual.json, a mesma dos Shorts do YouTube (2 por dia, 12h e 18h);
+- cada corte sai às 12h07 ou 18h07 no Instagram (Reel, com o rótulo de IA do próprio Instagram) e no Facebook (Reel);
+- legenda: "<título do corte>. A história completa está no canal Histórias da Tronqueira (link no perfil). <3 hashtags
+  do longo>", sem link e sem a palavra YouTube (regras da distribuição de 07/12);
+- só publica o que venceu há menos de 6 h: um corte perdido não sai sozinho mais tarde (evita rajada) e fica de
+  reserva para uma vaga nova da agenda;
+- nunca publica duas vezes a mesma peça na mesma rede: antes de cada envio, procura o título nas legendas das
+  últimas publicações da conta (pega também o que saiu pelo Windsor) e no banco de estado;
+- intenção gravada antes da chamada; envio interrompido no meio vira "resultado_incerto" e não é repetido às cegas.
+
+    publicar_reels.py --banco estado/tronqueira.db --agenda data/agenda_shorts_manual.json [--agora ISO]
+                      [--conferir]   só lê as contas e lista o que sairia, sem publicar
+                      [--registro docs/registros/distribuicao.md]   anota cada post publicado
+"""
+import argparse
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unicodedata
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(RAIZ))
+sys.path.insert(0, str(RAIZ / 'scripts'))
+from tronqueira import meta  # noqa: E402
+
+BRT = timezone(timedelta(hours=-3))
+ATRASO_REDES = timedelta(minutes=7)        # 12:00 do YouTube -> 12:07 nas redes da Meta
+JANELA = timedelta(hours=6)
+REDES = ('ig', 'fb')
+MAX_TENTATIVAS = 3
+CONVITE = 'A história completa está no canal Histórias da Tronqueira (link no perfil).'
+
+
+def preparar(con):
+    con.execute("""CREATE TABLE IF NOT EXISTS publicacoes_redes (episodio TEXT, item TEXT, quando TEXT,
+                   status TEXT, id_externo TEXT, erro TEXT, tentativas INTEGER DEFAULT 0, em TEXT,
+                   PRIMARY KEY (episodio, item))""")
+
+
+def _norm(t: str) -> str:
+    t = unicodedata.normalize('NFKD', t or '').encode('ascii', 'ignore').decode().lower()
+    return re.sub(r'[^a-z0-9]+', ' ', t).strip()
+
+
+def titulo_corte(item: dict) -> str:
+    return (item.get('titulo') or '').replace('#shorts', '').strip()
+
+
+def legenda(item: dict, hashtags: list) -> str:
+    t = titulo_corte(item).rstrip('.!?')
+    texto = f'{t}. {CONVITE}'
+    if hashtags:
+        texto += ' ' + ' '.join(hashtags[:3])
+    return texto
+
+
+def quando(item: dict) -> datetime:
+    h, m = (int(x) for x in item['hora'].split(':'))
+    d = datetime.strptime(item['dia'], '%Y-%m-%d').replace(hour=h, minute=m, tzinfo=BRT)
+    return (d + ATRASO_REDES).astimezone(timezone.utc)
+
+
+def vencidos(agenda: list, agora: datetime) -> list:
+    """Itens da agenda cujo horário nas redes já chegou e não passou da janela."""
+    return [i for i in agenda if quando(i) <= agora <= quando(i) + JANELA]
+
+
+def _estado(con, ep, chave):
+    return con.execute('SELECT status, tentativas FROM publicacoes_redes WHERE episodio=? AND item=?',
+                       (ep, chave)).fetchone()
+
+
+def _registrar(con, ep, chave, q, status, id_externo=None, erro=None):
+    con.execute("""INSERT INTO publicacoes_redes (episodio, item, quando, status, id_externo, erro, tentativas, em)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(episodio, item) DO UPDATE SET status=excluded.status, id_externo=excluded.id_externo,
+                   erro=excluded.erro, tentativas=publicacoes_redes.tentativas + excluded.tentativas, em=excluded.em""",
+                (ep, chave, q.isoformat(), status, id_externo, erro, 1 if status == 'enviando' else 0,
+                 datetime.now(timezone.utc).isoformat()))
+    con.commit()
+
+
+def ja_publicados(cfg: dict, http) -> dict:
+    """{'ig': [legendas normalizadas], 'fb': [...]} das últimas publicações das contas (o que saiu por qualquer via)."""
+    tk = cfg['META_PAGE_TOKEN']
+    ig = meta._json(http.get(f"{meta.GRAPH}/{cfg['META_IG_ID']}/media", timeout=60,
+                             params={'fields': 'id,caption,timestamp', 'limit': 50, 'access_token': tk}))
+    fb = []
+    for borda, campo in (('video_reels', 'description'), ('videos', 'description')):
+        try:
+            r = meta._json(http.get(f"{meta.GRAPH}/{cfg['META_PAGE_ID']}/{borda}", timeout=60,
+                                    params={'fields': f'id,{campo}', 'limit': 50, 'access_token': tk}))
+            fb += [_norm(x.get(campo)) for x in r.get('data', [])]
+        except meta.ErroMeta:
+            continue
+    return {'ig': [_norm(x.get('caption')) for x in ig.get('data', [])], 'fb': fb}
+
+
+def ja_saiu(publicados: dict, rede: str, item: dict) -> bool:
+    alvo = _norm(titulo_corte(item))
+    return bool(alvo) and any(alvo in leg for leg in publicados.get(rede, []))
+
+
+def conferir_contas(cfg: dict, http) -> None:
+    """Antes de qualquer escrita: o token lê a página e o Instagram esperados."""
+    pg = meta._json(http.get(f"{meta.GRAPH}/{cfg['META_PAGE_ID']}", timeout=60,
+                             params={'fields': 'id,name,instagram_business_account',
+                                     'access_token': cfg['META_PAGE_TOKEN']}))
+    ig = (pg.get('instagram_business_account') or {}).get('id')
+    if pg.get('id') != cfg['META_PAGE_ID'] or ig != cfg['META_IG_ID']:
+        raise meta.ErroMeta(f"conta divergente: página {pg.get('id')} / Instagram {ig}")
+
+
+def _gh(*args) -> str:
+    return subprocess.run(['gh', 'api', *args], check=True, capture_output=True, text=True).stdout
+
+
+def hashtags_do_longo(ep: str) -> list:
+    from tronqueira.config import repo_dados
+    rel = json.loads(_gh(f'repos/{repo_dados()}/releases/tags/midia-{ep}'))
+    aid = next(a['id'] for a in rel['assets'] if a['name'] == 'metadados.json')
+    md = json.loads(_gh('-H', 'Accept: application/octet-stream', f'repos/{repo_dados()}/releases/assets/{aid}'))
+    ult = (md.get('descricao') or '').strip().splitlines()
+    return [h for h in (ult[-1].split() if ult else []) if h.startswith('#')]
+
+
+def baixar_corte(item: dict, pasta: Path) -> Path:
+    """O corte vem do release midia-<EP> ou, se foi feito na sessão, da branch cortes-extras."""
+    import requests
+    from agenda_manual import url_assinada
+    destino = pasta / f"{item['episodio']}_{item['arquivo']}"
+    if not destino.exists():
+        r = requests.get(url_assinada(item['episodio'], item['arquivo']), timeout=600)
+        r.raise_for_status()
+        destino.write_bytes(r.content)
+    return destino
+
+
+def publicar(con, agenda: list, agora: datetime, cfg: dict, http=None, envio=meta, conferir=False,
+             hashtags=hashtags_do_longo, baixar=baixar_corte) -> list:
+    """[(episodio, item, status)] do que foi feito (ou seria feito, com conferir=True)."""
+    http = meta._http(http)
+    pendentes = []
+    for it in vencidos(agenda, agora):
+        for rede in REDES:
+            chave = f"{rede}_reel_{it['n']}"
+            st = _estado(con, it['episodio'], chave)
+            if st and (st[0] in ('ok', 'resultado_incerto') or (st[1] or 0) >= MAX_TENTATIVAS):
+                continue
+            pendentes.append((it, rede, chave, st))
+    if not pendentes:
+        return []
+    publicados = ja_publicados(cfg, http)
+    feitos, pasta, tags = [], Path(tempfile.mkdtemp()), {}
+    for it, rede, chave, st in pendentes:
+        ep, q = it['episodio'], quando(it)
+        if ja_saiu(publicados, rede, it):
+            if not conferir:
+                _registrar(con, ep, chave, q, 'ok', id_externo='já publicado (encontrado na conta)')
+            feitos.append((ep, chave, 'já publicado'))
+            continue
+        if st and st[0] == 'enviando':
+            # a execução anterior caiu no meio do envio e o post não aparece na conta: não reenvia às cegas
+            if not conferir:
+                _registrar(con, ep, chave, q, 'resultado_incerto', erro='envio anterior interrompido')
+            feitos.append((ep, chave, 'resultado_incerto'))
+            continue
+        if conferir:
+            feitos.append((ep, chave, 'sairia agora'))
+            continue
+        _registrar(con, ep, chave, q, 'enviando')          # intenção gravada antes da chamada externa
+        try:
+            if ep not in tags:
+                tags[ep] = hashtags(ep)
+            texto = legenda(it, tags[ep])
+            arq = baixar(it, pasta)
+            fn = envio.reel_instagram if rede == 'ig' else envio.reel_facebook
+            ident = fn(arq, texto, cfg, http)
+            _registrar(con, ep, chave, q, 'ok', id_externo=str(ident))
+            publicados.setdefault(rede, []).append(_norm(texto))
+            feitos.append((ep, chave, f'ok {ident}'))
+        except Exception as e:   # noqa: BLE001  uma rede com erro não segura a outra
+            _registrar(con, ep, chave, q, 'erro', erro=f'{type(e).__name__}: {e}'[:1000])
+            feitos.append((ep, chave, f'erro: {e}'))
+    return feitos
+
+
+def anotar(registro: Path, agora: datetime, feitos: list) -> None:
+    linhas = []
+    for ep, chave, st in feitos:
+        if not st.startswith('ok '):
+            continue
+        rede, _, n = chave.split('_')
+        nome = 'instagram' if rede == 'ig' else 'facebook'
+        linhas.append(f"| {agora.astimezone(BRT):%Y-%m-%d} | {agora.astimezone(BRT):%H:%M} | {ep} | corte_{n} | "
+                      f"{nome} (Meta direto, {st[3:]}) | publicador próprio do motor |")
+    if linhas:
+        with open(registro, 'a', encoding='utf-8') as f:
+            f.write('\n'.join(linhas) + '\n')
+
+
+def main():
+    a = argparse.ArgumentParser()
+    a.add_argument('--banco', required=True)
+    a.add_argument('--agenda', required=True)
+    a.add_argument('--agora')
+    a.add_argument('--conferir', action='store_true')
+    a.add_argument('--registro')
+    args = a.parse_args()
+    nomes = ('META_PAGE_TOKEN', 'META_PAGE_ID', 'META_IG_ID', 'META_APP_ID')
+    if not all(os.environ.get(k) for k in nomes):
+        print('sem credenciais da Meta nos secrets: nada a fazer')
+        return 0
+    cfg = {k: os.environ[k] for k in nomes}
+    agora = datetime.fromisoformat(args.agora) if args.agora else datetime.now(timezone.utc)
+    http = meta._http(None)
+    try:
+        conferir_contas(cfg, http)
+    except Exception as e:   # noqa: BLE001
+        print(f'Meta suspensa: {e}')       # token inválido ou conta divergente: nada é escrito
+        return 1
+    print('contas conferidas: página e Instagram batem com os secrets')
+    con = sqlite3.connect(args.banco)
+    preparar(con)
+    agenda = json.loads(Path(args.agenda).read_text(encoding='utf-8'))
+    feitos = publicar(con, agenda, agora, cfg, http, conferir=args.conferir)
+    for f in feitos:
+        print(*f)
+    if not feitos:
+        print('nada vencido agora')
+    if args.registro and not args.conferir:
+        anotar(Path(args.registro), agora, feitos)
+    return 1 if any(st.startswith('erro') for _, _, st in feitos) else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -31,6 +31,9 @@ def main():
     a.add_argument('--desbloquear', default='', help='motivo para tirar o episódio de BLOQUEADO (decisão registrada)')
     a.add_argument('--cortes-extras', action='store_true', help='só os cortes 4 e 5 de um episódio VALIDADO')
     args = a.parse_args()
+    if not (args.pauta or '').strip() and not (args.episodio or '').strip():
+        # 09/12/2026: o workflow foi disparado com os dois campos vazios e caiu num erro de banco sem explicação
+        raise SystemExit('preencha "episodio" (ex.: EP-0013) para retomar, ou "pauta" (ex.: E27) para um episódio novo')
     saida = Path(args.saida)
     saida.mkdir(parents=True, exist_ok=True)
     con = abrir_producao(args.banco)

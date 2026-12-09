@@ -1,0 +1,164 @@
+"""Publicador próprio dos Reels (Meta direto), seguindo a agenda dos Shorts. HTTP e envio falsos: nada sai da máquina."""
+import importlib.util
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location('publicar_reels', RAIZ / 'scripts' / 'publicar_reels.py')
+pr = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(pr)
+
+CFG = {'META_PAGE_TOKEN': 'tk', 'META_PAGE_ID': 'P', 'META_IG_ID': 'IG', 'META_APP_ID': 'APP'}
+ITEM = {'episodio': 'EP-0009', 'n': 1, 'arquivo': 'corte_1.mp4', 'dia': '2026-12-09', 'hora': '18:00',
+        'titulo': 'Ela jogou o manto e ouviu: isso não mata a fome de ninguém #shorts'}
+AS_18H10 = datetime(2026, 12, 9, 21, 10, tzinfo=timezone.utc)     # 18h10 em Brasília
+
+
+class Resp:
+    def __init__(self, corpo, status=200):
+        self.corpo, self.status_code, self.text = corpo, status, str(corpo)
+
+    def json(self):
+        return self.corpo
+
+
+class Http:
+    """Responde às leituras das contas; legendas_ig e legendas_fb simulam o que já está publicado."""
+    def __init__(self, legendas_ig=(), legendas_fb=()):
+        self.ig, self.fb, self.gets = list(legendas_ig), list(legendas_fb), []
+
+    def get(self, url, **kw):
+        self.gets.append(url)
+        if url.endswith('/IG/media'):
+            return Resp({'data': [{'id': str(i), 'caption': c} for i, c in enumerate(self.ig)]})
+        if url.endswith('/P/video_reels'):
+            return Resp({'data': [{'id': str(i), 'description': c} for i, c in enumerate(self.fb)]})
+        return Resp({'data': []})
+
+
+class Envio:
+    def __init__(self, falha_em=None):
+        self.chamadas, self.falha_em = [], falha_em
+
+    def _f(self, rede, arq, texto, cfg, http):
+        self.chamadas.append((rede, texto))
+        if rede == self.falha_em:
+            raise RuntimeError('caiu')
+        return f'{rede.upper()}-1'
+
+    def reel_instagram(self, arq, texto, cfg, http):
+        return self._f('ig', arq, texto, cfg, http)
+
+    def reel_facebook(self, arq, texto, cfg, http):
+        return self._f('fb', arq, texto, cfg, http)
+
+
+def _con():
+    con = sqlite3.connect(':memory:')
+    pr.preparar(con)
+    return con
+
+
+def _rodar(con, http, envio, agora=AS_18H10, conferir=False, agenda=(ITEM,)):
+    return pr.publicar(con, list(agenda), agora, CFG, http, envio=envio, conferir=conferir,
+                       hashtags=lambda ep: ['#MariaMulambo', '#Umbanda', '#Pombagira', '#Extra'],
+                       baixar=lambda it, pasta: pasta / 'c.mp4')
+
+
+def test_horario_nas_redes_e_7_minutos_depois_do_youtube():
+    assert pr.quando(ITEM) == datetime(2026, 12, 9, 21, 7, tzinfo=timezone.utc)
+
+
+def test_legenda_sem_link_sem_youtube_e_com_tres_hashtags():
+    t = pr.legenda(ITEM, ['#A', '#B', '#C', '#D'])
+    assert t == ('Ela jogou o manto e ouviu: isso não mata a fome de ninguém. A história completa está no canal '
+                 'Histórias da Tronqueira (link no perfil). #A #B #C')
+    assert 'youtube' not in t.lower() and 'http' not in t
+
+
+def test_publica_nas_duas_redes_e_registra():
+    con, envio = _con(), Envio()
+    feitos = _rodar(con, Http(), envio)
+    assert [r for r, _ in envio.chamadas] == ['ig', 'fb']
+    assert [st for _, _, st in feitos] == ['ok IG-1', 'ok FB-1']
+    assert con.execute("SELECT count(*) FROM publicacoes_redes WHERE status='ok'").fetchone()[0] == 2
+
+
+def test_segunda_execucao_nao_publica_de_novo():
+    con, envio = _con(), Envio()
+    _rodar(con, Http(), envio)
+    assert _rodar(con, Http(), envio) == [] and len(envio.chamadas) == 2
+
+
+def test_o_que_ja_saiu_pelo_windsor_nao_sai_de_novo():
+    ja = 'Ela jogou o manto e ouviu: "isso não mata a fome de ninguém". A história completa está no canal...'
+    con, envio = _con(), Envio()
+    feitos = _rodar(con, Http(legendas_ig=[ja]), envio)
+    assert [r for r, _ in envio.chamadas] == ['fb']
+    assert ('EP-0009', 'ig_reel_1', 'já publicado') in feitos
+
+
+def test_fora_da_janela_nao_sai_sozinho():
+    tarde = datetime(2026, 12, 10, 4, 0, tzinfo=timezone.utc)          # 7 h depois
+    assert _rodar(_con(), Http(), Envio(), agora=tarde) == []
+    cedo = datetime(2026, 12, 9, 21, 0, tzinfo=timezone.utc)           # 18h00, antes das 18h07
+    assert _rodar(_con(), Http(), Envio(), agora=cedo) == []
+
+
+def test_conferir_nao_publica_nem_grava():
+    con, envio = _con(), Envio()
+    feitos = _rodar(con, Http(), envio, conferir=True)
+    assert envio.chamadas == [] and [st for _, _, st in feitos] == ['sairia agora', 'sairia agora']
+    assert con.execute('SELECT count(*) FROM publicacoes_redes').fetchone()[0] == 0
+
+
+def test_envio_interrompido_vira_incerto_e_nao_repete():
+    con = _con()
+    pr._registrar(con, 'EP-0009', 'ig_reel_1', pr.quando(ITEM), 'enviando')
+    envio = Envio()
+    feitos = _rodar(con, Http(), envio)
+    assert ('EP-0009', 'ig_reel_1', 'resultado_incerto') in feitos
+    assert [r for r, _ in envio.chamadas] == ['fb']
+    assert _rodar(con, Http(), Envio()) == []
+
+
+def test_erro_numa_rede_nao_segura_a_outra_e_tenta_de_novo_depois():
+    con, envio = _con(), Envio(falha_em='ig')
+    feitos = _rodar(con, Http(), envio)
+    assert feitos[0][2].startswith('erro') and feitos[1][2] == 'ok FB-1'
+    envio2 = Envio()
+    _rodar(con, Http(), envio2)
+    assert [r for r, _ in envio2.chamadas] == ['ig']
+
+
+def test_anota_no_registro_so_o_que_saiu(tmp_path):
+    reg = tmp_path / 'distribuicao.md'
+    reg.write_text('| cabeçalho |\n', encoding='utf-8')
+    pr.anotar(reg, AS_18H10, [('EP-0009', 'ig_reel_1', 'ok M9'), ('EP-0009', 'fb_reel_1', 'erro: x')])
+    linhas = reg.read_text(encoding='utf-8').splitlines()
+    assert linhas[-1] == ('| 2026-12-09 | 18:10 | EP-0009 | corte_1 | instagram (Meta direto, M9) | '
+                          'publicador próprio do motor |')
+    assert len(linhas) == 2
+
+
+def test_container_do_instagram_leva_o_rotulo_de_ia(tmp_path):
+    from tronqueira import meta
+    f = tmp_path / 'c.mp4'
+    f.write_bytes(b'abc')
+
+    class H:
+        def __init__(self):
+            self.chamadas = []
+            self.r = [Resp({'id': 'C1'}), Resp({'success': True}), Resp({'status_code': 'FINISHED'})]
+
+        def post(self, url, **kw):
+            self.chamadas.append(kw)
+            return self.r.pop(0)
+
+        def get(self, url, **kw):
+            return self.r.pop(0)
+
+    h = H()
+    meta.preparar_reel_instagram(f, 'x', CFG, h, espera=lambda s: None)
+    assert h.chamadas[0]['data']['is_ai_generated'] == 'true'

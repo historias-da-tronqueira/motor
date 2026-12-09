@@ -98,7 +98,9 @@ def preparar_reel_instagram(arquivo, legenda: str, cfg: dict | None = None, http
     tk, ig = cfg['META_PAGE_TOKEN'], cfg['META_IG_ID']
     cont = _json(http.post(f'{GRAPH}/{ig}/media', timeout=60,
                            data={'media_type': 'REELS', 'upload_type': 'resumable', 'caption': legenda,
-                                 'share_to_feed': 'true', 'access_token': tk}))['id']
+                                 'share_to_feed': 'true', 'is_ai_generated': 'true', 'access_token': tk}))['id']
+    # is_ai_generated: rótulo "Informações de IA" do próprio Instagram (Content Publishing API, junho/2026). É
+    # obrigatório pela diretriz de 29/11 e só pode ser posto na criação do container, nunca depois.
     dados = Path(arquivo).read_bytes()
     _json(http.post(f'{RUPLOAD}/ig-api-upload/{V}/{cont}', data=dados, timeout=600,
                     headers={'Authorization': f'OAuth {tk}', 'offset': '0', 'file_size': str(len(dados))}))
