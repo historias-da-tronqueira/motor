@@ -1,0 +1,47 @@
+name: Longo diário (produzir e publicar sozinho)
+# 11/12/2026: "tudo deve sempre publicar sozinho". Duas vezes por dia decide e dispara, sem ninguém apertar botão:
+# publica no YouTube (e agenda na Página) o episódio validado mais antigo ainda sem data, às 19h da próxima data livre,
+# e, se o estoque à frente estiver abaixo de 2, produz a próxima pauta de data/fila_longos.json. Teto, saldo e portões
+# ficam no produzir.py. Às 08h13 produz o longo do dia; às 14h13 publica para as 19h e tenta produzir de novo se falhou.
+on:
+  schedule:
+    - cron: '13 11 * * *'    # 08h13 de Brasília
+    - cron: '13 17 * * *'    # 14h13 de Brasília
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: write             # disparar produzir.yml e publicar_longo.yml no próprio motor
+concurrency:
+  group: longo-diario
+  cancel-in-progress: false
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  decidir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/dados
+        if: env.TRONQUEIRA_REPO_DADOS != github.repository
+        with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_TOKEN }}"}
+      - name: Banco de estado
+        env:
+          GH_TOKEN: ${{ secrets.DADOS_TOKEN || secrets.GITHUB_TOKEN }}
+        run: bash scripts/estado.sh baixar estado/tronqueira.db
+      - name: Há tarefa do estado rodando?
+        id: ocupada
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if python3 scripts/longo_diario.py --ocupado-em "$GITHUB_REPOSITORY"; then echo "flag=--ocupada" >> "$GITHUB_OUTPUT"; fi
+      - name: Decidir
+        env:
+          OCUPADA: ${{ steps.ocupada.outputs.flag }}
+        run: |
+          python3 scripts/longo_diario.py --banco estado/tronqueira.db --calendario docs/calendario_lancamento.json \
+            --fila data/fila_longos.json $OCUPADA --saida decisao.json
+      - name: Disparar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/longo_diario.py --executar decisao.json

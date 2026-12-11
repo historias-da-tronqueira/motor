@@ -167,7 +167,7 @@ def saida_do_ato(minutos, ato):
     """Limite de tokens de saída de um ato. Cada bloco leva, além da narração, a descrição da imagem, o som e a
     trilha: em 15/11 o EP-0002 bateu 2.620 tokens no ato 1 com o limite antigo (palavras x 4 + 1.500) e o JSON
     veio cortado. Só se paga o que sai, então a folga é de graça."""
-    return palavras_do_ato(minutos, ato) * 10 + 4000
+    return palavras_do_ato(minutos, ato) * 16 + 6000      # 11/12: o ato 2 de 7 min (8.900) bateu o teto em 3 tentativas
 
 
 def pedido_ato(dossie, escaleta, ato, minutos, fim_anterior=None, erros=None, versao_anterior=None, ja_ditos=None):
@@ -273,12 +273,28 @@ def _chamar(con, op_id, modelo, sistema, usuario, max_saida, chamar):
             t = getattr(e, 'texto', None) or ''
             print(f'RESPOSTA INVÁLIDA {op_id}: {e} | saída={e.uso.get("output_tokens")} | início={t[:200]!r} | fim={t[-200:]!r}',
                   flush=True)
+            if 'cortada' in str(e) and t:
+                rep = _maior_repeticao(t)
+                if rep:
+                    print(f'  repetição no texto cortado: {rep!r}', flush=True)
             op.concluir(modelos.custo_centavos(modelo, e.uso, lote=em_lote), resultado='resposta_invalida',
                         unidades={**e.uso, 'lote': em_lote})
             return None
         op.concluir(modelos.custo_centavos(modelo, uso, lote=em_lote), resultado=json.dumps(resposta, ensure_ascii=False),
                     unidades={**uso, 'lote': em_lote})
         return resposta
+
+
+def _maior_repeticao(texto: str, tamanho: int = 60, minimo: int = 4) -> str | None:
+    """Trecho de `tamanho` caracteres que mais se repete num texto cortado (laço de geração), se aparecer `minimo`
+    vezes ou mais. Só para o diagnóstico no log."""
+    from collections import Counter
+    passo = max(tamanho // 3, 1)
+    cont = Counter(texto[i:i + tamanho] for i in range(0, max(len(texto) - tamanho, 0), passo))
+    if not cont:
+        return None
+    trecho, n = cont.most_common(1)[0]
+    return f'{trecho} (x{n})' if n >= minimo else None
 
 
 def _ja_ditos(atos_anteriores, claims) -> list:

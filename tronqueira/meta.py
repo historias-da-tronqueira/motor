@@ -75,7 +75,9 @@ def reel_facebook(arquivo, descricao: str, cfg: dict | None = None, http=None) -
     return vid
 
 
-def video_facebook(arquivo, titulo: str, descricao: str, cfg: dict | None = None, http=None) -> str:
+def video_facebook(arquivo, titulo: str, descricao: str, cfg: dict | None = None, http=None,
+                   agendar_em: int | None = None) -> str:
+    """Vídeo na Página. agendar_em (epoch UTC, de 10 min a 29 dias à frente) deixa o post agendado em vez de público."""
     cfg, http = cfg or _cfg(), _http(http)
     tk = cfg['META_PAGE_TOKEN']
     arquivo = Path(arquivo)
@@ -88,7 +90,9 @@ def video_facebook(arquivo, titulo: str, descricao: str, cfg: dict | None = None
                             headers={'Authorization': f'OAuth {tk}', 'file_offset': '0'}))['h']
     r = _json(http.post(f"{GRAPH_VIDEO}/{cfg['META_PAGE_ID']}/videos", timeout=120,
                         data={'access_token': tk, 'title': titulo, 'description': descricao,
-                              'fbuploader_video_file_chunk': h}))
+                              'fbuploader_video_file_chunk': h,
+                              **({'published': 'false', 'scheduled_publish_time': str(int(agendar_em))}
+                                 if agendar_em else {})}))
     return r['id']
 
 

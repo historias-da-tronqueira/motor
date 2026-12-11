@@ -162,3 +162,21 @@ def test_container_do_instagram_leva_o_rotulo_de_ia(tmp_path):
     h = H()
     meta.preparar_reel_instagram(f, 'x', CFG, h, espera=lambda s: None)
     assert h.chamadas[0]['data']['is_ai_generated'] == 'true'
+
+
+def test_fila_junta_plano_do_youtube_e_agenda_manual_sem_repetir(tmp_path):
+    import json
+    plano = tmp_path / 'agenda_shorts.json'
+    plano.write_text(json.dumps([
+        {**ITEM, 'dia': '2026-12-20', 'hora': '12:00', 'episodio': 'EP-0013', 'n': 1, 'enviado': True},
+        {**ITEM, 'dia': '2026-12-20', 'hora': '18:00', 'episodio': 'EP-0013', 'n': 2, 'enviado': False},
+        {**ITEM, 'dia': None, 'hora': None, 'episodio': 'EP-0013', 'n': 3, 'enviado': False, 'quarentena': 'x'},
+        {**ITEM, 'enviado': True},
+    ]), encoding='utf-8')
+    manual = tmp_path / 'manual.json'
+    manual.write_text(json.dumps([{**ITEM, 'hora': '12:00'}, {**ITEM, 'episodio': 'EP-0011', 'n': 4}]), encoding='utf-8')
+    fila = pr.carregar_agenda([plano, tmp_path / 'nao_existe.json', manual])
+    assert [(i['episodio'], i['n'], i['dia'], i['hora']) for i in fila] == [
+        ('EP-0009', 1, '2026-12-09', '18:00'),          # o plano do YouTube ganha da agenda manual
+        ('EP-0011', 4, '2026-12-09', '18:00'),
+        ('EP-0013', 1, '2026-12-20', '12:00')]           # o que ainda não foi ao YouTube não entra

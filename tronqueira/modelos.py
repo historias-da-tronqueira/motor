@@ -237,9 +237,13 @@ def corpo_anthropic(modelo, sistema, usuario, max_saida) -> dict:
 def resposta_anthropic(dados: dict):
     """(JSON da resposta, uso) de uma mensagem da Anthropic, venha ela da chamada normal ou do resultado do lote."""
     uso = dados.get('usage') or {}
-    if dados.get('stop_reason') == 'max_tokens':
-        raise RespostaInvalida('resposta cortada no limite de tokens', uso)
     texto = ''.join(b.get('text', '') for b in dados.get('content', []) if b.get('type') == 'text')
+    if dados.get('stop_reason') == 'max_tokens':
+        # o texto cortado vai junto para o log: em 07, 09 e 11/12 o ato 2 bateu o teto três vezes seguidas e o
+        # registro não mostrava se era raciocínio, repetição em laço ou só um ato longo demais
+        tipos = sorted({b.get('type') for b in dados.get('content', [])})
+        raise RespostaInvalida(f'resposta cortada no limite de tokens (blocos: {",".join(tipos) or "nenhum"})', uso,
+                               texto=texto)
     try:
         return _json_do_texto(texto), uso
     except ValueError:

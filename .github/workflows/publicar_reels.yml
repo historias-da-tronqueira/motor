@@ -1,5 +1,5 @@
 name: Publicar Reels (Instagram e Facebook)
-# Publicador próprio da Meta (09/12/2026), no lugar da rotina do Windsor: segue data/agenda_shorts_manual.json e publica
+# Publicador próprio da Meta (09/12/2026), no lugar da rotina do Windsor: segue o plano dos Shorts do YouTube e publica
 # às 12h07 e 18h07 de Brasília. Só publica com a variável META_PUBLICACAO_HOMOLOGADA = sim no repositório; sem ela,
 # o agendamento só confere as contas e lista o que sairia. Grupo próprio ("redes"), para não cancelar produção
 # pendente no grupo "estado"; a guarda contra post repetido é a leitura das legendas na própria conta.
@@ -38,14 +38,22 @@ jobs:
         with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_TOKEN }}"}
       - run: pip install -q requests
       - run: bash scripts/estado.sh baixar estado/tronqueira.db
+      # Plano dos Shorts do YouTube (só leitura: --simular não envia nada). Os Reels seguem o mesmo plano, sem fila manual.
+      - name: Plano dos Shorts do YouTube
+        continue-on-error: true
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+        run: python3 scripts/publicar_shorts.py --simular
       - name: Conferir ou publicar
         run: |
           if [ "$HOMOLOGADA" = "sim" ] && [ "$MODO" != "conferir" ]; then
-            python scripts/publicar_reels.py --banco estado/tronqueira.db --agenda data/agenda_shorts_manual.json \
+            python scripts/publicar_reels.py --banco estado/tronqueira.db --agenda agenda_shorts.json data/agenda_shorts_manual.json \
               --registro docs/registros/distribuicao.md
           else
             echo "modo conferir (META_PUBLICACAO_HOMOLOGADA=${HOMOLOGADA:-vazio}, modo=$MODO): nada será publicado"
-            python scripts/publicar_reels.py --banco estado/tronqueira.db --agenda data/agenda_shorts_manual.json --conferir
+            python scripts/publicar_reels.py --banco estado/tronqueira.db --agenda agenda_shorts.json data/agenda_shorts_manual.json --conferir
           fi
       - name: Gravar estado e registro
         if: always() && env.HOMOLOGADA == 'sim' && env.MODO != 'conferir'

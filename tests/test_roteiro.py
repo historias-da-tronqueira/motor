@@ -9,6 +9,7 @@ from tronqueira.acervo import importar_lote, importar_pautas
 from tronqueira.estados import mudar_estado
 from tronqueira import modelos
 from tronqueira.roteiro import gerar_roteiro, montar_dossie, ABERTURA_FIXA, FECHAMENTO_FIXO
+from tronqueira import roteiro
 
 RAIZ = Path(__file__).resolve().parents[1]
 LOTES = RAIZ / 'fila_p' / 'lotes_aceitos'
@@ -504,3 +505,19 @@ def test_conferencia_de_fatos_no_revisor():
     claims = {'CLM-E25-006': {'proposition': 'Meyer situa Antônia em Recife por volta de 1718.'}}
     blocos = _json.loads(pedido(rot, [], claims))['roteiro']['blocos']
     assert blocos[0]['afirmacoes'] == ['Meyer situa Antônia em Recife por volta de 1718.'] and blocos[1]['afirmacoes'] == []
+
+
+def test_resposta_cortada_traz_o_texto_e_os_blocos_para_o_log():
+    from tronqueira import modelos
+    dados = {'stop_reason': 'max_tokens', 'usage': {'output_tokens': 8900},
+             'content': [{'type': 'text', 'text': '{"blocos": [' + '{"narracao": "a mesma frase de novo"},' * 50}]}
+    try:
+        modelos.resposta_anthropic(dados)
+        assert False, 'devia acusar corte'
+    except modelos.RespostaInvalida as e:
+        assert 'blocos: text' in str(e) and e.texto.startswith('{"blocos"')
+        assert roteiro._maior_repeticao(e.texto) is not None
+
+
+def test_texto_sem_laco_nao_acusa_repeticao():
+    assert roteiro._maior_repeticao('uma história comprida sem laço nenhum, cada frase diferente da outra.') is None

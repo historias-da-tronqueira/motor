@@ -9,6 +9,7 @@
 4. Atualiza docs/calendario_lancamento.json (o workflow faz o commit).
 """
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -65,9 +66,40 @@ def main():
         item = {'episodio': ep}
         cal.append(item)
     item.update({'data': dia, 'youtube_video_id': vid, 'titulo': meta['titulo']})
+    if not item.get('facebook_video_id'):
+        fb = facebook_agendado(ep, meta, quando)
+        if fb:
+            item.update({'facebook_video_id': fb, 'facebook_data': dia})
     cal.sort(key=lambda c: c.get('data') or '')
     p.write_text(json.dumps(cal, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
     print(json.dumps(item, ensure_ascii=False))
+
+
+def facebook_agendado(ep: str, meta: dict, quando: str, envio=None, baixar_=None) -> str | None:
+    """O mesmo longo na Página, agendado para a mesma hora (11/12/2026: tudo publica sozinho). Sem credenciais da
+    Meta, ou com erro, só avisa: o YouTube já saiu e não é desfeito por causa do Facebook."""
+    if not all(os.environ.get(k) for k in ('META_PAGE_TOKEN', 'META_PAGE_ID', 'META_APP_ID')):
+        print('Facebook: sem credenciais da Meta, longo não agendado na Página')
+        return None
+    if envio is None:
+        from tronqueira import meta as meta_api
+        envio = meta_api.video_facebook
+    baixar_ = baixar_ or baixar
+    alvo = metricas.datetime.fromisoformat(quando.replace('Z', '+00:00'))
+    if (alvo - metricas.datetime.now(metricas.timezone.utc)).total_seconds() < 15 * 60:
+        print('Facebook: estreia perto demais para agendar (mínimo de 10 min); fica para a conferência')
+        return None
+    descricao = '\n'.join(l for l in (meta.get('descricao') or '').splitlines()
+                          if 'youtube.com' not in l and 'youtu.be' not in l)
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            arq = baixar_(ep, 'video_1080p.mp4', Path(tmp))
+            fb = envio(arq, meta['titulo'], descricao, agendar_em=int(alvo.timestamp()))
+        print('FACEBOOK AGENDADO', ep, fb, quando)
+        return str(fb)
+    except Exception as e:   # noqa: BLE001
+        print(f'Facebook: falhou ({type(e).__name__}: {e}); o YouTube segue agendado')
+        return None
 
 
 if __name__ == '__main__':

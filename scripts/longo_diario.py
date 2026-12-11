@@ -1,0 +1,155 @@
+"""Longo diário sem ninguém apertar botão (11/12/2026: "tudo deve sempre publicar sozinho").
+
+Roda no motor duas vezes por dia e faz no máximo uma coisa de cada tipo por execução:
+1. Publicar: o episódio VALIDADO mais antigo que ainda não está no calendário vai para a próxima data livre às 19h
+   (hoje, se ainda der tempo e hoje não tiver estreia). Dispara publicar_longo.yml, que sobe no YouTube, agenda o
+   mesmo longo na Página do Facebook e grava o calendário.
+2. Produzir: se o estoque à frente (estreias depois de hoje + validados ainda sem data) for menor que ESTOQUE, dispara
+   produzir.yml com a próxima pauta da fila (data/fila_longos.json) que nunca virou episódio. Pauta que já gerou um
+   episódio, mesmo reprovado, não volta sozinha: a reprovação dupla do EP-0014 (07 e 09/12) mostra que repetir às cegas
+   só gasta. Esgotada a fila, usa as pautas com parecer que nunca foram usadas, alternando a linha editorial.
+Não produz se já houver tarefa do grupo "estado" rodando ou na fila (uma execução pendente nova cancelaria a anterior).
+Teto, saldo e portões continuam no produzir.py: aqui só se decide o quê e quando.
+
+    longo_diario.py --banco estado/tronqueira.db --calendario docs/calendario_lancamento.json
+                    --fila data/fila_longos.json [--agora ISO] [--ocupada] --saida decisao.json
+    longo_diario.py --executar decisao.json      (dispara; precisa de GH_TOKEN com actions: write no motor)
+    longo_diario.py --ocupado-em DONO/REPO        (código de saída 0 se há tarefa do estado rodando ou na fila)
+"""
+import argparse
+import json
+import os
+import sqlite3
+import subprocess
+from datetime import date, datetime, time, timedelta, timezone
+from pathlib import Path
+
+BRT = timezone(timedelta(hours=-3))
+HORA_ESTREIA = time(19, 0)
+LIMITE_PUBLICAR_HOJE = time(17, 30)      # o envio leva uns 10 min e o YouTube exige horário futuro
+ESTOQUE = 2                              # longos prontos ou agendados à frente de hoje
+MINUTOS = 7
+GRUPO_ESTADO = ('Produzir episódio', 'Cortes extras em lote', 'Métricas do canal', 'Importar métricas das redes',
+                'Traduzir títulos (es e en)', 'Livro - capítulo', 'Livro - ilustrações', 'Backup do banco de estado',
+                'Conciliar entregas nas redes', 'Publicar nas redes (Facebook e Instagram)')
+
+
+def datas_ocupadas(calendario: list) -> set:
+    return {str(e.get('data'))[:10] for e in calendario if e.get('data')}
+
+
+def validados_sem_data(con, calendario: list) -> list:
+    no_cal = {e['episodio'] for e in calendario}
+    return [r[0] for r in con.execute("SELECT episode_id FROM episodes WHERE state='VALIDADO' ORDER BY episode_id")
+            if r[0] not in no_cal]
+
+
+def proxima_data(ocupadas: set, agora: datetime) -> date:
+    local = agora.astimezone(BRT)
+    d = local.date()
+    if local.time() > LIMITE_PUBLICAR_HOJE:
+        d += timedelta(days=1)
+    while d.isoformat() in ocupadas:
+        d += timedelta(days=1)
+    return d
+
+
+def quando_utc(d: date) -> str:
+    return datetime.combine(d, HORA_ESTREIA, BRT).astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def estoque(con, calendario: list, agora: datetime) -> int:
+    hoje = agora.astimezone(BRT).date().isoformat()
+    futuras = [d for d in datas_ocupadas(calendario) if d > hoje]
+    return len(futuras) + len(validados_sem_data(con, calendario))
+
+
+def proxima_pauta(con, fila: list) -> str | None:
+    usadas = {r[0] for r in con.execute('SELECT DISTINCT pauta_id FROM episodes')}
+    com_parecer = {r[0] for r in con.execute('SELECT pauta_id FROM pauta_verdicts')}
+    existentes = {r[0]: r[1] for r in con.execute('SELECT pauta_id, linha FROM topics')}
+    for p in fila:
+        if p in existentes and p in com_parecer and p not in usadas:
+            return p
+    # fila esgotada: pautas com parecer nunca usadas, alternando a linha do último longo
+    ultima = con.execute("""SELECT t.linha FROM episodes e JOIN topics t ON t.pauta_id = e.pauta_id
+                            ORDER BY e.episode_id DESC LIMIT 1""").fetchone()
+    livres = sorted(p for p in existentes if p in com_parecer and p not in usadas)
+    outras = [p for p in livres if not ultima or existentes[p] != ultima[0]]
+    return (outras or livres or [None])[0]
+
+
+def decidir(con, calendario: list, fila: list, agora: datetime, producao_ocupada: bool) -> dict:
+    acoes = []
+    pendentes = validados_sem_data(con, calendario)
+    a_frente = estoque(con, calendario, agora)
+    if pendentes:
+        d = proxima_data(datas_ocupadas(calendario), agora)
+        acoes.append({'acao': 'publicar', 'episodio': pendentes[0], 'quando': quando_utc(d), 'data': d.isoformat()})
+        if d == agora.astimezone(BRT).date():
+            a_frente -= 1                      # estreia hoje: deixa de ser estoque à frente
+    if producao_ocupada:
+        acoes.append({'acao': 'esperar', 'motivo': 'já há tarefa do estado rodando ou na fila'})
+    elif a_frente < ESTOQUE:
+        p = proxima_pauta(con, fila)
+        acoes.append({'acao': 'produzir', 'pauta': p} if p else
+                     {'acao': 'sem_pauta', 'motivo': 'nenhuma pauta com parecer sobrando'})
+    else:
+        acoes.append({'acao': 'nada', 'motivo': f'estoque em dia ({ESTOQUE} ou mais longos à frente)'})
+    return {'agora': agora.isoformat(), 'acoes': acoes}
+
+
+def _gh(*args) -> str:
+    return subprocess.run(['gh', 'api', *args], check=True, capture_output=True, text=True).stdout
+
+
+def producao_ocupada(repo: str) -> bool:
+    for st in ('in_progress', 'queued', 'waiting', 'pending'):
+        runs = json.loads(_gh(f'repos/{repo}/actions/runs?status={st}&per_page=50')).get('workflow_runs', [])
+        if any(r.get('name') in GRUPO_ESTADO for r in runs):
+            return True
+    return False
+
+
+def executar(repo: str, acoes: list) -> None:
+    for a in acoes:
+        if a['acao'] == 'publicar':
+            _gh('-X', 'POST', f'repos/{repo}/actions/workflows/publicar_longo.yml/dispatches', '-f', 'ref=main',
+                '-f', f"inputs[episodio]={a['episodio']}", '-f', f"inputs[quando]={a['quando']}")
+        elif a['acao'] == 'produzir':
+            _gh('-X', 'POST', f'repos/{repo}/actions/workflows/produzir.yml/dispatches', '-f', 'ref=main',
+                '-f', f"inputs[pauta]={a['pauta']}", '-f', f'inputs[minutos]={MINUTOS}')
+        print('disparado:' if a['acao'] in ('publicar', 'produzir') else 'sem disparo:', json.dumps(a, ensure_ascii=False))
+    if any(a['acao'] == 'sem_pauta' for a in acoes):
+        raise SystemExit('a fila de pautas acabou: o longo diário parou (o alerta do motor abre a issue)')
+
+
+def main():
+    a = argparse.ArgumentParser()
+    a.add_argument('--banco')
+    a.add_argument('--calendario')
+    a.add_argument('--fila')
+    a.add_argument('--agora')
+    a.add_argument('--saida', help='grava a decisão em JSON')
+    a.add_argument('--executar', help='JSON de uma decisão: dispara as ações no repositório GITHUB_REPOSITORY')
+    a.add_argument('--ocupada', action='store_true', help='já há tarefa do estado rodando ou na fila')
+    a.add_argument('--ocupado-em')
+    args = a.parse_args()
+    if args.ocupado_em:
+        raise SystemExit(0 if producao_ocupada(args.ocupado_em) else 1)
+    if args.executar:                          # passo 2, com o token do próprio motor (actions: write)
+        executar(os.environ.get('GITHUB_REPOSITORY', ''),
+                 json.loads(Path(args.executar).read_text(encoding='utf-8'))['acoes'])
+        return
+    agora = datetime.fromisoformat(args.agora) if args.agora else datetime.now(timezone.utc)
+    con = sqlite3.connect(args.banco)
+    calendario = json.loads(Path(args.calendario).read_text(encoding='utf-8'))
+    fila = json.loads(Path(args.fila).read_text(encoding='utf-8')).get('ordem', [])
+    r = decidir(con, calendario, fila, agora, args.ocupada)
+    print(json.dumps(r, ensure_ascii=False, indent=1))
+    if args.saida:
+        Path(args.saida).write_text(json.dumps(r, ensure_ascii=False), encoding='utf-8')
+
+
+if __name__ == '__main__':
+    main()

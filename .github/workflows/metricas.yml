@@ -41,6 +41,9 @@ jobs:
         run: python scripts/rotacionar_miniaturas.py --banco estado/tronqueira.db
       - name: Características para o aprendizado
         run: python scripts/aprendizado.py --banco estado/tronqueira.db --resumo
+      - name: Aviso de saldo (Anthropic, Gemini e teto do mês)
+        continue-on-error: true
+        run: python scripts/aviso_saldo.py --banco estado/tronqueira.db
       - name: Títulos em espanhol e inglês (vídeos novos)
         continue-on-error: true
         run: python scripts/localizar.py --banco estado/tronqueira.db --maximo 10

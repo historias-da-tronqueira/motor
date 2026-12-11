@@ -2,7 +2,9 @@
 
 Substitui a rotina do Windsor, que rodava em sessões do Claude e parou quando a cota acabou (07 a 09/12/2026). Roda
 no motor, sem gastar cota do Claude:
-- a fila é data/agenda_shorts_manual.json, a mesma dos Shorts do YouTube (2 por dia, 12h e 18h);
+- a fila é a dos Shorts do YouTube: o plano que o publicar_shorts monta sozinho a partir do calendário e dos cortes
+  (agenda_shorts.json, só os já enviados ao canal, com o dia e a hora que o YouTube vai usar), mais a agenda manual da
+  ponte sem Actions (data/agenda_shorts_manual.json). Assim os Reels acompanham cada Short sem ninguém mexer na fila;
 - cada corte sai às 12h07 ou 18h07 no Instagram (Reel, com o rótulo de IA do próprio Instagram) e no Facebook (Reel);
 - legenda: "<título do corte>. A história completa está no canal Histórias da Tronqueira (link no perfil). <3 hashtags
   do longo>", sem link e sem a palavra YouTube (regras da distribuição de 07/12);
@@ -12,7 +14,7 @@ no motor, sem gastar cota do Claude:
   últimas publicações da conta (pega também o que saiu pelo Windsor) e no banco de estado;
 - intenção gravada antes da chamada; envio interrompido no meio vira "resultado_incerto" e não é repetido às cegas.
 
-    publicar_reels.py --banco estado/tronqueira.db --agenda data/agenda_shorts_manual.json [--agora ISO]
+    publicar_reels.py --banco estado/tronqueira.db --agenda agenda_shorts.json data/agenda_shorts_manual.json [--agora ISO]
                       [--conferir]   só lê as contas e lista o que sairia, sem publicar
                       [--registro docs/registros/distribuicao.md]   anota cada post publicado
 """
@@ -68,6 +70,29 @@ def quando(item: dict) -> datetime:
     h, m = (int(x) for x in item['hora'].split(':'))
     d = datetime.strptime(item['dia'], '%Y-%m-%d').replace(hour=h, minute=m, tzinfo=BRT)
     return (d + ATRASO_REDES).astimezone(timezone.utc)
+
+
+def carregar_agenda(caminhos: list) -> list:
+    """Junta as filas, sem repetir corte (episódio + número). Do plano automático entram só os Shorts já enviados ao
+    YouTube, com vaga: é o que vai ao ar no canal. Arquivo que falta ou vem quebrado é ignorado."""
+    vistos, saida = set(), []
+    for c in caminhos:
+        try:
+            itens = json.loads(Path(c).read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            print(f'agenda {c}: ausente ou ilegível, seguindo sem ela')
+            continue
+        for i in itens if isinstance(itens, list) else []:
+            if not isinstance(i, dict) or not i.get('dia') or not i.get('hora') or not i.get('arquivo'):
+                continue
+            if 'enviado' in i and not i['enviado']:
+                continue
+            k = (i.get('episodio'), int(i.get('n') or 0))
+            if k in vistos:
+                continue
+            vistos.add(k)
+            saida.append({**i, 'dia': str(i['dia'])[:10], 'hora': str(i['hora'])[:5]})
+    return sorted(saida, key=lambda i: (i['dia'], i['hora']))
 
 
 def vencidos(agenda: list, agora: datetime) -> list:
@@ -212,7 +237,7 @@ def anotar(registro: Path, agora: datetime, feitos: list) -> None:
 def main():
     a = argparse.ArgumentParser()
     a.add_argument('--banco', required=True)
-    a.add_argument('--agenda', required=True)
+    a.add_argument('--agenda', required=True, nargs='+')
     a.add_argument('--agora')
     a.add_argument('--conferir', action='store_true')
     a.add_argument('--registro')
@@ -232,7 +257,8 @@ def main():
     print('contas conferidas: página e Instagram batem com os secrets')
     con = sqlite3.connect(args.banco)
     preparar(con)
-    agenda = json.loads(Path(args.agenda).read_text(encoding='utf-8'))
+    agenda = carregar_agenda(args.agenda)
+    print(f'{len(agenda)} cortes na fila (plano do YouTube + agenda manual)')
     feitos = publicar(con, agenda, agora, cfg, http, conferir=args.conferir)
     for f in feitos:
         print(*f)
