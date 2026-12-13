@@ -8,6 +8,7 @@ no motor, sem gastar cota do Claude:
 - cada corte sai às 12h07 ou 18h07 no Instagram (Reel, com o rótulo de IA do próprio Instagram) e no Facebook (Reel);
 - legenda: "<título do corte>. A história completa está no canal Histórias da Tronqueira (link no perfil). <3 hashtags
   do longo>", sem link e sem a palavra YouTube (regras da distribuição de 07/12);
+- item de reposição (reposicao = true) traz "redes" com as redes que ainda faltam; sem o campo, sai nas duas;
 - só publica o que venceu há menos de 6 h: um corte perdido não sai sozinho mais tarde (evita rajada) e fica de
   reserva para uma vaga nova da agenda;
 - nunca publica duas vezes a mesma peça na mesma rede: antes de cada envio, procura o título nas legendas das
@@ -72,9 +73,16 @@ def quando(item: dict) -> datetime:
     return (d + ATRASO_REDES).astimezone(timezone.utc)
 
 
+def redes_do_item(item: dict) -> tuple:
+    """Redes em que o item sai. Item de reposição traz "redes" (ex.: só "fb", quando o Instagram já tem a peça)."""
+    pedidas = item.get('redes')
+    return REDES if not pedidas else tuple(r for r in REDES if r in pedidas)
+
+
 def carregar_agenda(caminhos: list) -> list:
     """Junta as filas, sem repetir corte (episódio + número). Do plano automático entram só os Shorts já enviados ao
-    YouTube, com vaga: é o que vai ao ar no canal. Arquivo que falta ou vem quebrado é ignorado."""
+    YouTube, com vaga: é o que vai ao ar no canal. Item de reposição conta à parte do corte original. Arquivo que
+    falta ou vem quebrado é ignorado."""
     vistos, saida = set(), []
     for c in caminhos:
         try:
@@ -87,7 +95,8 @@ def carregar_agenda(caminhos: list) -> list:
                 continue
             if 'enviado' in i and not i['enviado']:
                 continue
-            k = (i.get('episodio'), int(i.get('n') or 0))
+            # Reposição volta a postar um corte antigo só nas redes que ficaram sem ele: não é o mesmo item do plano.
+            k = (i.get('episodio'), int(i.get('n') or 0), bool(i.get('reposicao')))
             if k in vistos:
                 continue
             vistos.add(k)
@@ -177,7 +186,7 @@ def publicar(con, agenda: list, agora: datetime, cfg: dict, http=None, envio=met
     http = meta._http(http)
     pendentes = []
     for it in vencidos(agenda, agora):
-        for rede in REDES:
+        for rede in redes_do_item(it):
             chave = f"{rede}_reel_{it['n']}"
             st = _estado(con, it['episodio'], chave)
             if st and (st[0] in ('ok', 'resultado_incerto') or (st[1] or 0) >= MAX_TENTATIVAS):

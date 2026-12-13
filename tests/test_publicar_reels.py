@@ -164,6 +164,20 @@ def test_container_do_instagram_leva_o_rotulo_de_ia(tmp_path):
     assert h.chamadas[0]['data']['is_ai_generated'] == 'true'
 
 
+def test_item_de_reposicao_so_sai_nas_redes_pedidas():
+    item = {**ITEM, 'reposicao': True, 'redes': ['fb'], 'youtube': 'no_canal'}
+    envio = Envio()
+    feitos = pr.publicar(_con(), [item], AS_18H10, CFG, Http(), envio=envio,
+                         hashtags=lambda ep: ['#Umbanda'], baixar=lambda it, pasta: Path('x.mp4'))
+    assert [c[0] for c in envio.chamadas] == ['fb']
+    assert [f[1] for f in feitos] == ['fb_reel_1']
+
+
+def test_redes_do_item_sem_campo_sao_as_duas():
+    assert pr.redes_do_item(ITEM) == ('ig', 'fb')
+    assert pr.redes_do_item({**ITEM, 'redes': ['ig', 'fb']}) == ('ig', 'fb')
+
+
 def test_fila_junta_plano_do_youtube_e_agenda_manual_sem_repetir(tmp_path):
     import json
     plano = tmp_path / 'agenda_shorts.json'
@@ -180,3 +194,14 @@ def test_fila_junta_plano_do_youtube_e_agenda_manual_sem_repetir(tmp_path):
         ('EP-0009', 1, '2026-12-09', '18:00'),          # o plano do YouTube ganha da agenda manual
         ('EP-0011', 4, '2026-12-09', '18:00'),
         ('EP-0013', 1, '2026-12-20', '12:00')]           # o que ainda não foi ao YouTube não entra
+
+
+def test_reposicao_nao_some_atras_do_corte_original(tmp_path):
+    import json
+    manual = tmp_path / 'manual.json'
+    manual.write_text(json.dumps([
+        {**ITEM, 'dia': '2026-12-05', 'hora': '12:00'},
+        {**ITEM, 'dia': '2026-12-20', 'hora': '12:00', 'reposicao': True, 'redes': ['fb'], 'youtube': 'no_canal'},
+    ]), encoding='utf-8')
+    fila = pr.carregar_agenda([manual])
+    assert [(i['dia'], bool(i.get('reposicao'))) for i in fila] == [('2026-12-05', False), ('2026-12-20', True)]
