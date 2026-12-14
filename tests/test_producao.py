@@ -256,5 +256,7 @@ def test_cortes_vazios_contam_como_sem_cortes(tmp_path):
     (tmp_path / 'cortes').mkdir()
     (tmp_path / 'cortes' / 'cortes.json').write_text('[]', encoding='utf-8')
     assert producao._sem_cortes(tmp_path)
+    (tmp_path / 'cortes' / 'cortes.json').write_text('[{"arquivo": "corte_1.mp4", "ok": false}]', encoding='utf-8')
+    assert producao._sem_cortes(tmp_path)          # só reprovados: refaz (EP-0015, 14/12)
     (tmp_path / 'cortes' / 'cortes.json').write_text('[{"arquivo": "corte_1.mp4", "ok": true}]', encoding='utf-8')
     assert not producao._sem_cortes(tmp_path)

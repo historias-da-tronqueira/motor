@@ -88,6 +88,9 @@ def prompt_imagem(bloco: dict, tradicao: str = None) -> str:
                                      'entardecer': 'dusk', 'noite': 'night'}[hora]
     if (tela.get('continuidade') or '').strip():
         cena += '. Continuity: ' + tela['continuidade'].strip().rstrip('.')[:200]
+    quem = [q for q in (tela.get('personagens_descricao') or []) if isinstance(q, str) and q.strip()]
+    if quem:     # 13/12/2026: o mesmo rosto, idade e roupa em todas as cenas do personagem
+        cena += ('. Characters in this scene, always with exactly this appearance: ' + '; '.join(quem[:3]))
     return (base_do_tom(tom(bloco)).replace('[CENARIO]', cenario_cena)
             .replace('[CENA]', cena).replace('[PESSOAS]', PESSOAS_IBERIA if iberia else PESSOAS_PADRAO))
 

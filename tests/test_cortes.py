@@ -144,3 +144,20 @@ def test_desvio_grande_nao_e_mascarado_e_o_erro_aponta_a_palavra():
     p = cortes.juntar_palavras(cenas, tl, 0, 1)
     erros = cortes.checar_legenda(p * 1, 8.0)
     assert any('fora de ordem' in e and '"c"' in e for e in erros)
+
+
+def test_pedido_de_cortes_exige_que_o_trecho_se_situe_sozinho():
+    from tronqueira import db
+    pedidos = []
+
+    def chamar(modelo, sistema, usuario, max_saida):
+        pedidos.append(usuario)
+        return {'cortes': []}, {'input_tokens': 1, 'output_tokens': 1}
+    rot = {'titulo_de_trabalho': 't', 'blocos': [{'ordem': i, 'narracao': 'x', 'funcao': 'cena'} for i in range(1, 9)]}
+    tl = {'cenas': [{'inicio': 10.0 * i, 'duracao_s': 10.0} for i in range(8)]}
+    con = db.conectar(':memory:')
+    cortes.escolher(con, 'EP-T', rot, tl, chamar)
+    cortes.escolher_extras(con, 'EP-T', rot, tl, [], chamar=chamar)
+    assert pedidos and all('quem é o personagem' in p for p in pedidos)
+    ops = [r[0] for r in con.execute('SELECT op_id FROM operations')]
+    assert 'EP-T:cortes:extras:v2' in ops

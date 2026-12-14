@@ -149,3 +149,23 @@ def test_depois_de_dezembro_volta_a_regra_do_estoque():
     cal = CAL + [{'episodio': 'EP-0020', 'data': '2027-01-03'}, {'episodio': 'EP-0021', 'data': '2027-01-04'}]
     assert _acoes(ld.decidir(_banco_com_data([]), cal, FILA, datetime(2027, 1, 2, 14, 13, tzinfo=timezone.utc),
                              False)) == [('nada', None, None)]
+
+
+def test_fila_vazia_escolhe_pela_linha_que_rende_e_pela_procura_do_radar(tmp_path, monkeypatch):
+    con = _banco(pautas=(('I18', 'Itãs e voduns'), ('I13', 'Itãs e voduns'), ('E27', 'Entidades'),
+                         ('S08', 'Umbanda Sagrada')))
+    monkeypatch.setattr(ld, 'notas_do_radar', lambda con: {'I18': 8.1, 'I13': 7.9, 'E27': 9.9, 'S08': 9.9})
+    monkeypatch.setattr(ld, 'linha_da_vez', lambda con, linhas, semente: 'Itãs e voduns')
+    assert ld.proxima_pauta(con, [], semente='2026-12-14-0') == 'I18'
+    assert ld.proxima_pauta(con, ['E27'], semente='2026-12-14-0') == 'E27'      # prioridade manual passa na frente
+    monkeypatch.setattr(ld, 'linha_da_vez', lambda con, linhas, semente: None)    # sem dado: maior procura geral
+    assert ld.proxima_pauta(con, [], semente='x') == 'E27'                         # Umbanda Sagrada fica de fora
+
+
+def test_pauta_sem_medida_no_radar_entra_com_a_mediana_da_linha(monkeypatch):
+    con = _banco(pautas=(('F10', 'Parábolas'), ('F12', 'Parábolas'), ('F20', 'Parábolas'), ('F21', 'Parábolas')))
+    monkeypatch.setattr(ld, 'notas_do_radar', lambda con: {'F12': 4.0, 'F20': 6.0, 'F21': 5.0})
+    monkeypatch.setattr(ld, 'linha_da_vez', lambda con, linhas, semente: 'Parábolas')
+    p, motivo = ld.pauta_por_dados(con, ['F10', 'F12', 'F21'], {'F10': 'Parábolas', 'F12': 'Parábolas',
+                                                              'F21': 'Parábolas'}, 's')
+    assert p == 'F21' and 'radar 5.00' in motivo

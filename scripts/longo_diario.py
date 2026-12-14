@@ -69,13 +69,75 @@ def estoque(con, calendario: list, agora: datetime) -> int:
     return len(futuras) + len(validados_sem_data(con, calendario))
 
 
-def proxima_pauta(con, fila: list) -> str | None:
+RADAR = Path(__file__).resolve().parents[1] / 'docs' / 'pesquisas' / 'radar' / 'radar.json'
+
+
+def notas_do_radar(con, caminho=RADAR) -> dict:
+    """{pauta: nota do radar de demanda}. Sinal "concentrado" (um vídeo só puxa a procura) vale metade."""
+    try:
+        radar = json.loads(Path(caminho).read_text(encoding='utf-8'))
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from radar_demanda import consulta
+    except Exception:   # noqa: BLE001  (sem radar: a escolha segue só pela linha)
+        return {}
+    notas = {}
+    try:
+        linhas = con.execute('SELECT pauta_id, protagonista, titulo, category FROM topics').fetchall()
+    except sqlite3.OperationalError:
+        return {}
+    for pauta, prot, titulo, cat in linhas:
+        m = radar.get(consulta(prot or '', titulo or '', cat or '') or '')
+        if isinstance(m, dict) and isinstance(m.get('nota'), (int, float)):
+            notas[pauta] = m['nota'] * (0.5 if m.get('sinal') == 'concentrado' else 1)
+    return notas
+
+
+def linha_da_vez(con, linhas: list, semente: str) -> str | None:
+    """Thompson sobre log(views D+7) dos longos, por linha editorial (tronqueira/aprendizado). Só entre as linhas que
+    já têm longo medido; sem dado nenhum, None."""
+    try:
+        from tronqueira import aprendizado
+        medidas = [l for l in linhas if l in aprendizado.observacoes(
+            [x for x in aprendizado.dataset(con) if x.get('formato') == 'longo'], 'linha', aprendizado.log_views)]
+        if not medidas:
+            return None
+        return aprendizado.escolher(con, 'linha', medidas, aprendizado.log_views, semente,
+                                    minimo_por_braco=1).get('escolha')
+    except Exception:   # noqa: BLE001  (banco sem as tabelas de métricas)
+        return None
+
+
+def pauta_por_dados(con, livres: list, existentes: dict, semente: str) -> tuple:
+    """(pauta, motivo). 13/12/2026 (titular: "fila guiada por dados"): a linha sai do desempenho dos longos já
+    publicados (Thompson, explora e aproveita) e, dentro dela, vai a pauta com maior procura no radar. Pauta que o
+    radar não mede (ficção original) entra com a mediana das medidas da linha, nem na frente nem esquecida."""
+    if not livres:
+        return None, 'sem pauta livre'
+    notas = notas_do_radar(con)
+    linha = linha_da_vez(con, sorted({existentes[p] for p in livres}), semente)
+    candidatas = [p for p in livres if existentes[p] == linha] or livres
+
+    def nota(p):
+        if p in notas:
+            return notas[p]
+        mesma = sorted(notas[q] for q in notas if existentes.get(q) == existentes[p])
+        return mesma[len(mesma) // 2] if mesma else 0.0
+    escolhida = max(candidatas, key=lambda p: (nota(p), p))
+    return escolhida, f'linha {linha or "sem dado"}, radar {nota(escolhida):.2f}'
+
+
+def proxima_pauta(con, fila: list, semente: str = '') -> str | None:
     usadas = {r[0] for r in con.execute('SELECT DISTINCT pauta_id FROM episodes')}
     com_parecer = {r[0] for r in con.execute('SELECT pauta_id FROM pauta_verdicts')}
     existentes = {r[0]: r[1] for r in con.execute('SELECT pauta_id, linha FROM topics')}
-    for p in fila:
+    for p in fila:          # prioridade manual do titular, se houver (data/fila_longos.json)
         if p in existentes and p in com_parecer and p not in usadas:
             return p
+    livres = sorted(p for p in existentes if p in com_parecer and p not in usadas
+                    and existentes[p] != 'Umbanda Sagrada')   # linha sem longo publicado e fora da escolha automática
+    if livres and semente:
+        return pauta_por_dados(con, livres, existentes, semente)[0]
     # fila esgotada: pautas com parecer nunca usadas, alternando a linha do último longo
     ultima = con.execute("""SELECT t.linha FROM episodes e JOIN topics t ON t.pauta_id = e.pauta_id
                             ORDER BY e.episode_id DESC LIMIT 1""").fetchone()
@@ -113,7 +175,7 @@ def decidir(con, calendario: list, fila: list, agora: datetime, producao_ocupada
     elif feitas >= MAX_PRODUCOES_DIA:
         acoes.append({'acao': 'nada', 'motivo': f'já houve {feitas} produções hoje (máximo {MAX_PRODUCOES_DIA})'})
     elif a_frente < ESTOQUE or ritmo_duplo(agora):
-        p = proxima_pauta(con, fila)
+        p = proxima_pauta(con, fila, semente=f"{agora.astimezone(BRT).date().isoformat()}-{feitas}")
         acoes.append({'acao': 'produzir', 'pauta': p} if p else
                      {'acao': 'sem_pauta', 'motivo': 'nenhuma pauta com parecer sobrando'})
     else:

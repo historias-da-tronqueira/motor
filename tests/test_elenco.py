@@ -45,5 +45,37 @@ def test_imagem_da_cena_leva_o_retrato_so_quando_ha_retratos(tmp_path):
     assert len(com) == 2 and 'inlineData' in com[0] and 'Character references' in com[1]['text']
 
 
-def test_desligado_por_padrao():
-    assert elenco.ATIVO is False
+def test_ligado_desde_13_12():
+    assert elenco.ATIVO is True
+
+
+def test_referencia_compacta_para_o_lote_e_jpeg_pequeno(tmp_path):
+    from PIL import Image
+    arq = tmp_path / 'r.png'
+    Image.new('RGB', (1536, 1536), (120, 60, 30)).save(arq)
+    partes, instr = elenco.referencias({'tela': {'personagens': ['Seu Zé']}}, {'seu-ze': arq}, compacto=True)
+    assert partes[0]['inlineData']['mimeType'] == 'image/jpeg'
+    assert len(partes[0]['inlineData']['data']) < 60000 and 'Seu Zé' in instr
+
+
+def test_lote_leva_os_retratos_de_quem_esta_na_cena(tmp_path, monkeypatch):
+    from PIL import Image
+    from tronqueira import db, midia
+    arq = tmp_path / 'r.png'
+    Image.new('RGB', (800, 800), (10, 10, 10)).save(arq)
+    corpos = []
+
+    def post(caminho, corpo):
+        corpos.append(corpo)
+        raise RuntimeError('parar depois de capturar o pedido')
+    blocos = [{'ordem': 1, 'tela': {'imagem': 'um homem na encruzilhada', 'personagens': ['Seu Zé']}},
+              {'ordem': 2, 'tela': {'imagem': 'a estrada vazia'}}]
+    try:
+        midia.gerar_imagens_lote(db.conectar(':memory:'), 'EP-T', blocos, 'umbanda', tmp_path / 'img', post=post,
+                                 retratos={'seu-ze': arq})
+    except RuntimeError:
+        pass
+    pedidos = corpos[0]['batch']['input_config']['requests']['requests']
+    p1, p2 = pedidos[0]['request']['contents'][0]['parts'], pedidos[1]['request']['contents'][0]['parts']
+    assert 'inlineData' in p1[0] and 'Character references' in p1[-1]['text']
+    assert len(p2) == 1 and 'text' in p2[0]

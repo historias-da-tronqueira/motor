@@ -268,10 +268,16 @@ def _estado(job):
 
 
 def gerar_imagens_lote(con, episode_id, blocos, tradicao, pasta: Path, espera_max_s=3600,
-                       post=_post, get=_get, dormir=time.sleep, lote_existente: str = None) -> dict:
-    """Pede todas as imagens do episódio num lote só e espera o resultado. Devolve {ordem: caminho_1080p}."""
+                       post=_post, get=_get, dormir=time.sleep, lote_existente: str = None, retratos=None) -> dict:
+    """Pede todas as imagens do episódio num lote só e espera o resultado. Devolve {ordem: caminho_1080p}.
+    Com retratos do elenco, cada cena leva os de quem aparece nela, reduzidos (elenco.referencias compacto)."""
+    from tronqueira.elenco import referencias
     pasta.mkdir(parents=True, exist_ok=True)
-    pedidos = [{'request': {'contents': [{'parts': [{'text': prompt_imagem(b, tradicao)}]}],
+
+    def partes(b):
+        refs, instrucao = referencias(b, retratos, compacto=True)
+        return refs + [{'text': prompt_imagem(b, tradicao) + instrucao}]
+    pedidos = [{'request': {'contents': [{'parts': partes(b)}],
                             'generationConfig': {'responseModalities': ['IMAGE'], 'imageConfig': {'aspectRatio': '16:9'}}},
                 'metadata': {'key': f"b{b['ordem']:02d}"}} for b in blocos]
     estimativa = _brl(len(pedidos) * IMG_USD_LOTE) + 1

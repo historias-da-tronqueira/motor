@@ -25,11 +25,27 @@ def cenarios(escaleta: dict) -> dict:
     return saida
 
 
+def aparencias(escaleta: dict) -> dict:
+    """{chave do nome: "Nome: aparência"} dos personagens da escaleta (13/12/2026: a aparência não chegava à imagem)."""
+    from .elenco import chave
+    saida = {}
+    for p in ((escaleta or {}).get('personagens') or []):
+        if isinstance(p, dict) and (p.get('nome') or '').strip() and (p.get('aparencia') or '').strip():
+            saida[chave(p['nome'])] = f"{p['nome'].strip()}: {p['aparencia'].strip().rstrip('.')[:300]}"
+    return saida
+
+
 def carimbar(blocos: list, escaleta: dict) -> list:
-    """Põe em cada bloco a descrição fixa do seu cenário (e a época dele, se o bloco não trouxer outra)."""
+    """Põe em cada bloco a descrição fixa do seu cenário (e a época dele, se o bloco não trouxer outra) e a aparência
+    fixa de cada personagem que aparece na imagem (tela.personagens), igual em todas as cenas."""
+    from .elenco import chave
     lista = cenarios(escaleta)
+    rostos = aparencias(escaleta)
     for b in blocos:
         tela = b.get('tela') or {}
+        quem = [rostos[chave(n)] for n in (tela.get('personagens') or []) if isinstance(n, str) and chave(n) in rostos]
+        if quem:
+            tela['personagens_descricao'] = quem[:3]
         c = lista.get(str(tela.get('cenario') or '').strip())
         if c:
             tela['cenario_descricao'] = c['descricao']

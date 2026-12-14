@@ -57,7 +57,7 @@ def _falha(con, ep, rel, motivo):
     return rel
 
 
-def _imagens_em_lote(con, ep, com_imagem, tradicao, pasta_img, guarda, pasta, conferir, extra) -> list:
+def _imagens_em_lote(con, ep, com_imagem, tradicao, pasta_img, guarda, pasta, conferir, extra, retratos=None) -> list:
     """As cenas que ainda não têm imagem vão num lote só, pela metade do preço (mesmo modelo, mesmo pedido). Cada
     imagem entregue passa pela mesma conferência por visão do avulso; a reprovada é apagada e o avulso refaz.
     Se o fornecedor recusar o lote para este modelo, segue tudo pelo avulso, sem custo perdido."""
@@ -65,7 +65,8 @@ def _imagens_em_lote(con, ep, com_imagem, tradicao, pasta_img, guarda, pasta, co
     if not faltam or 'post' in extra:      # com um cliente falso (testes), as imagens seguem pelo avulso
         return []
     try:
-        r = midia.gerar_imagens_lote(con, ep, faltam, tradicao, pasta_img, espera_max_s=modelos.ESPERA_LOTE_S)
+        r = midia.gerar_imagens_lote(con, ep, faltam, tradicao, pasta_img, espera_max_s=modelos.ESPERA_LOTE_S,
+                                     retratos=retratos)
     except modelos.LotePendente:
         raise                              # retomado na próxima execução (o id do lote está anotado)
     except (modelos.ErroNaoCobrado, RuntimeError) as e:   # recusado, expirado ou falhou: o avulso cobre tudo
@@ -189,10 +190,15 @@ def produzir(con, ep: str, pasta: Path, guarda, minutos: int = 7, chamar=None, p
             if estado == 'MIDIA':
                 retratos = None
                 if elenco.ATIVO and elenco.elenco(rot):      # S05-01: um retrato por personagem antes das cenas
-                    retratos = elenco.gerar_retratos(con, ep, rot, tradicao, pasta / 'elenco', **extra)
-                    guarda.guardar(pasta, [f'elenco/{a.name}' for a in retratos.values()])
-                if modelos.lote_ativo() and not retratos:   # com retratos de elenco, a cena vai pelo avulso
-                    falhas += _imagens_em_lote(con, ep, com_imagem, tradicao, pasta_img, guarda, pasta, conferir, extra)
+                    try:
+                        retratos = elenco.gerar_retratos(con, ep, rot, tradicao, pasta / 'elenco', **extra)
+                        guarda.guardar(pasta, [f'elenco/{a.name}' for a in retratos.values()])
+                    except Exception as e:   # noqa: BLE001  (sem retrato o episódio segue, só com a aparência em texto)
+                        retratos = None
+                        rel['etapas']['elenco'] = {'erro': str(e)[:200]}
+                if modelos.lote_ativo():      # 13/12: os retratos vão no lote também (reduzidos), sem perder o desconto
+                    falhas += _imagens_em_lote(con, ep, com_imagem, tradicao, pasta_img, guarda, pasta, conferir, extra,
+                                               retratos=retratos)
                 for i in range(0, len(com_imagem), GRUPO_IMAGENS):   # o que o lote não entregou ou a visão reprovou
                     grupo = com_imagem[i:i + GRUPO_IMAGENS]
                     r = midia.gerar_imagens_avulsas(con, ep, grupo, tradicao, pasta_img, conferir=conferir,
@@ -303,9 +309,12 @@ def _sem_cortes(pasta: Path) -> bool:
     if not arq.exists():
         return True
     try:
-        return not json.loads(arq.read_text(encoding='utf-8'))
+        dados = json.loads(arq.read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return True
+    # 14/12: depois do #271 o EP-0015 gravou o corte reprovado no portão técnico (ok: false); a lista não ficou vazia e
+    # a retomada seguinte não refez nada. Conta como sem cortes enquanto nenhum estiver aprovado.
+    return not any(isinstance(c, dict) and c.get('ok') for c in (dados if isinstance(dados, list) else []))
 
 
 def cortes_extras(con, ep: str, pasta: Path, guarda, chamar=None, centrar=visao.centro_do_assunto, transcrever=None) -> dict:

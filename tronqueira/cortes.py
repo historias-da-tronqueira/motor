@@ -37,6 +37,13 @@ SISTEMA = ('Você escolhe trechos de um episódio narrado para virarem vídeos v
            'TikTok). Um bom trecho funciona sozinho para quem nunca viu o canal: começa prendendo nos primeiros '
            '2 segundos e termina numa virada, numa revelação ou numa pergunta que dá vontade de ver o episódio inteiro. '
            'Responda só com JSON.')
+# 13/12/2026: quase todo corte reprovado na revisão cega caiu em "não se entende sozinho" (EP-0013, 15, 16 e 18).
+REGRA_CONTEXTO = ('O primeiro bloco do trecho precisa situar quem nunca viu o episódio: dizer quem é o personagem '
+                  '(nome e o que ele é, ex.: "Seu Aurélio, um fazendeiro que nunca pediu nada a ninguém") e o que está '
+                  'em jogo. Trecho que começa em "ele", "ela", num nome sem apresentação ou em algo explicado antes será '
+                  'reprovado. Prefira os trechos do começo da história, onde o personagem é apresentado: o corte do '
+                  'começo é o que mais rende nas redes. Se o único trecho forte depende do que veio antes, comece um ou '
+                  'dois blocos antes, no ponto em que o personagem é apresentado, desde que caiba na duração.')
 FORMATO = {'cortes': [{'bloco_inicial': 'número do bloco', 'bloco_final': 'número do bloco',
                        'capa': ['linha 1', 'linha 2 (opcional)'],
                        'titulo': 'título do corte, até 70 caracteres, sem hashtag',
@@ -162,6 +169,7 @@ def escolher(con, ep, rot, tl, chamar=modelos.chamar) -> dict:
     base = {'tarefa': 'cortes verticais', 'formato_da_resposta': FORMATO,
             'regras': [f'De 2 a 3 cortes, cada um com {DUR_MIN:.0f} a {DUR_MAX:.0f} s (some a duração dos blocos), sem sobrepor.',
                        'Não comece no bloco do ritual ("Acende a vela"). O gancho do episódio (bloco 1) pode abrir um corte.',
+                       REGRA_CONTEXTO,
                        f'Capa: de 2 a 4 palavras NO TOTAL, em 1 ou 2 linhas de até {MAX_CAPA} caracteres cada. Ex.: '
                        '["A porteira", "fechou"], ["Ninguém", "voltou"] (só o formato: escreva a do seu trecho). Não é frase do roteiro.',
                        'Duração de um corte = fim_s do bloco final menos inicio_s do bloco inicial.'],
@@ -203,12 +211,14 @@ def escolher_extras(con, ep, rot, tl, existentes: list, maximo: int = MAX_EXTRAS
                        'Só proponha um trecho se ele prende sozinho nos 2 primeiros segundos e termina numa virada, revelação '
                        'ou pergunta. Se não houver, devolva {"cortes": []}. Não repita o gancho nem a revelação de um corte existente.',
                        'Não comece no bloco do ritual ("Acende a vela").',
+                       REGRA_CONTEXTO,
                        f'Capa: de 2 a 4 palavras NO TOTAL, em 1 ou 2 linhas de até {MAX_CAPA} caracteres cada, diferente das capas existentes: '
                        + '; '.join(' '.join(c.get('capa') or []) for c in existentes) + '.',
                        'Duração de um corte = fim_s do bloco final menos inicio_s do bloco inicial.'],
             'titulo_do_episodio': rot.get('titulo_de_trabalho'),
             'titulos_existentes': [c.get('titulo') for c in existentes], 'blocos': blocos_com_tempo(rot, tl)}
-    r = _chamar(con, f'{ep}:cortes:extras:t1', MODELO, SISTEMA, json.dumps(base, ensure_ascii=False), 2000, chamar) or {}
+    # v2 (13/12): com REGRA_CONTEXTO; o pedido muda, então não reaproveita a resposta antiga do livro-caixa
+    r = _chamar(con, f'{ep}:cortes:extras:v2', MODELO, SISTEMA, json.dumps(base, ensure_ascii=False), 2000, chamar) or {}
     bons, usados = [], list(proibidos)
     for c in (r.get('cortes') or [])[:maximo]:
         if not isinstance(c, dict):

@@ -9,15 +9,17 @@ texto. Então:
   cerca de R$ 0,30 por episódio);
 - cada cena leva os retratos de quem aparece nela (até 3), com a instrução de manter rosto, cabelo e roupa.
 
-Desligado (ATIVO = False) até a primeira prova com imagem real, depois da recarga do Gemini e com o ok do titular. A
-conferência da troca de rosto pela visão (S05-02) vem depois: a chamada de visão hoje manda uma imagem só.
+Ligado em 13/12/2026 (titular: "pode pedir as 3"). Os retratos vão também no lote de imagens, reduzidos para JPEG de
+512 px (o lote aceita até 20 MB de pedido), para a cena não perder o desconto de 50% do lote. A conferência da troca
+de rosto pela visão (S05-02) vem depois: a chamada de visão hoje manda uma imagem só.
 """
 import base64
 import re
 import unicodedata
 from pathlib import Path
 
-ATIVO = False
+ATIVO = True
+LADO_REFERENCIA = 512       # px do maior lado do retrato mandado junto da cena
 MAX_POR_CENA = 3
 MAX_PERSONAGENS = 6
 
@@ -79,7 +81,18 @@ def gerar_retratos(con, ep: str, rot: dict, tradicao: str, pasta: Path, post=Non
     return saida
 
 
-def referencias(bloco: dict, retratos: dict | None) -> tuple:
+def _compacto(arq) -> tuple:
+    """(mime, base64) do retrato reduzido a JPEG: 3 retratos por cena x ~30 cenas cabem no limite do lote."""
+    import io
+    from PIL import Image
+    im = Image.open(arq).convert('RGB')
+    im.thumbnail((LADO_REFERENCIA, LADO_REFERENCIA))
+    buf = io.BytesIO()
+    im.save(buf, 'JPEG', quality=85)
+    return 'image/jpeg', base64.b64encode(buf.getvalue()).decode()
+
+
+def referencias(bloco: dict, retratos: dict | None, compacto: bool = False) -> tuple:
     """(partes de imagem, instrução de texto) para os personagens da cena que têm retrato."""
     if not retratos:
         return [], ''
@@ -87,8 +100,10 @@ def referencias(bloco: dict, retratos: dict | None) -> tuple:
     usados = [(n, retratos[chave(n)]) for n in nomes if chave(n) in retratos][:MAX_POR_CENA]
     if not usados:
         return [], ''
-    partes = [{'inlineData': {'mimeType': 'image/png', 'data': base64.b64encode(Path(a).read_bytes()).decode()}}
-              for _, a in usados]
+    partes = []
+    for _, a in usados:
+        mime, dados = _compacto(a) if compacto else ('image/png', base64.b64encode(Path(a).read_bytes()).decode())
+        partes.append({'inlineData': {'mimeType': mime, 'data': dados}})
     quem = '; '.join(f'reference image {i} is {n}' for i, (n, _) in enumerate(usados, 1))
     return partes, (f' Character references: {quem}. Keep exactly the same face, age, skin tone, hair and clothing as '
                     'in the reference images; the references only fix who they are, not the pose, framing or light.')

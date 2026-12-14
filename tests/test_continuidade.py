@@ -51,3 +51,17 @@ def test_corrigir_nao_mexe_em_cenario_errado_nem_em_roteiro_antigo():
     blocos = [_b(1, 'c1', 'noite'), _b(2, 'c9', 'dia')]
     assert ct.corrigir_hora(ESC, blocos) == [] and blocos[1]['tela']['hora'] == 'dia'
     assert ct.corrigir_hora({}, [_b(1, 'x', 'noite'), _b(2, 'x', 'dia')]) == []
+
+
+def test_aparencia_do_personagem_vai_para_o_pedido_de_cada_cena():
+    from tronqueira import continuidade, montagem
+    esc = {'personagens': [{'nome': 'Seu Aurélio', 'aparencia': 'homem de 70 anos, pele negra, barba branca, chapéu de palha.'},
+                           {'nome': 'Dona Lúcia', 'aparencia': 'mulher de 40 anos, vestido azul'}]}
+    blocos = [{'ordem': 1, 'tela': {'imagem': 'ele na varanda', 'personagens': ['Seu Aurélio']}},
+              {'ordem': 2, 'tela': {'imagem': 'os dois na cozinha', 'personagens': ['seu aurelio', 'Dona Lúcia']}},
+              {'ordem': 3, 'tela': {'imagem': 'a estrada vazia'}}]
+    continuidade.carimbar(blocos, esc)
+    p1, p2, p3 = (montagem.prompt_imagem(b) for b in blocos)
+    assert 'Seu Aurélio: homem de 70 anos, pele negra, barba branca, chapéu de palha' in p1
+    assert 'Dona Lúcia: mulher de 40 anos' in p2 and 'Seu Aurélio' in p2
+    assert 'Characters in this scene' not in p3
