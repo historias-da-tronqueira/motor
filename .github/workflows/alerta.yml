@@ -17,7 +17,8 @@ jobs:
   alerta:
     # Falha de teste num PR é retorno normal de desenvolvimento, conferido no próprio PR: não vira alerta.
     # Job pulado não gasta minuto; antes, cada teste de PR abria um job de alerta de ~1 min cobrado.
-    if: github.event.workflow_run.event != 'pull_request'
+    # Rotina pulada (disparo automático no repositório dos dados) não é falha nem sucesso: não vira alerta.
+    if: github.event.workflow_run.event != 'pull_request' && github.event.workflow_run.conclusion != 'skipped'
     runs-on: ubuntu-latest
     steps:
       - env:

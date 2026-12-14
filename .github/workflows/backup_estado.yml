@@ -15,6 +15,9 @@ env:
   TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
 jobs:
   backup:
+    # Disparo automático só no motor público: no repositório dos dados o Actions não roda desde 05/12
+    # (cobrança) e, quando a cota voltar, rodaria em dobro com o motor. Disparo manual segue valendo nos dois.
+    if: (github.repository == 'historias-da-tronqueira/motor' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:

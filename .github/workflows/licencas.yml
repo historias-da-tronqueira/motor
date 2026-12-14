@@ -2,6 +2,8 @@ name: Licenças dos sons e trilhas
 # Auditoria S06-17: confere, arquivo por arquivo, a licença na fonte (API do Freesound) e grava o registro.
 # A conferência sem rede (crédito CC0 + sha256 de todo arquivo) roda nos testes de todo PR.
 on:
+  schedule:
+    - cron: '41 9 1 * *'        # dia 1 de cada mês, 06h41 de Brasília
   workflow_dispatch:
 permissions:
   contents: write
@@ -12,6 +14,9 @@ env:
   TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
 jobs:
   conferir:
+    # Disparo automático só no motor público: no repositório dos dados o Actions não roda desde 05/12
+    # (cobrança) e, quando a cota voltar, rodaria em dobro com o motor. Disparo manual segue valendo nos dois.
+    if: (github.repository == 'historias-da-tronqueira/motor' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -24,9 +29,14 @@ jobs:
       - name: Conferir na fonte
         env:
           FREESOUND_API_KEY: ${{ secrets.FREESOUND_API_KEY }}
+        # No motor a chave do Freesound é opcional (MIGRACAO_REPO_PUBLICO.md): sem ela, só a conferência sem rede roda.
         run: |
-          python scripts/licencas.py --na-fonte | tee resumo.txt
-          cat resumo.txt >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "${FREESOUND_API_KEY:-}" ]; then
+            python scripts/licencas.py --na-fonte | tee resumo.txt
+            cat resumo.txt >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::FREESOUND_API_KEY ausente neste repositório: conferência na fonte pulada, só a local roda"
+          fi
           python scripts/licencas.py --verificar
       - name: Gravar o registro
         run: |

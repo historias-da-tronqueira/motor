@@ -13,7 +13,11 @@ Estados de cada rede:
 - sumiu: está no registro da distribuição (docs/registros/distribuicao.md) mas o Metricool não devolveu;
 - duplicado: o mesmo título saiu (ou vai sair) mais de uma vez na mesma rede no mesmo dia.
 
-O episódio e o corte vêm do registro da distribuição, pelo ID do Metricool, e não do texto do post."""
+O episódio e o corte vêm do registro da distribuição, pelo ID do Metricool, e não do texto do post.
+
+Instagram e Facebook saem pelo Windsor desde 07/12/2026, sem post no Metricool. Para eles, `conciliar_agenda` compara
+a agenda dos cortes (data/agenda_shorts_manual.json) com o que a leitura das redes mostra no ar, pelo título no começo
+da legenda. Assim aparece também o corte que ninguém chegou a publicar, que não tem linha no registro."""
 from __future__ import annotations
 
 import re
@@ -24,6 +28,8 @@ from zoneinfo import ZoneInfo
 FUSO = ZoneInfo('America/Sao_Paulo')
 ATRASO_TOLERADO = timedelta(minutes=30)
 REDES = ('tiktok', 'threads', 'instagram', 'facebook', 'pinterest')
+REDES_WINDSOR = {'ig': 'instagram', 'fb': 'facebook'}   # nomes do campo "redes" da agenda
+TOLERANCIA_WINDSOR = timedelta(minutes=90)              # publica na vaga; a leitura do Windsor vem de cache
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS entregas_redes (
@@ -135,6 +141,74 @@ def _marcar_duplicados(recibos: list):
         if len({r['metricool_id'] for r in rs}) > 1:
             for r in rs[1:]:
                 r['duplicado_de'] = rs[0]['metricool_id']
+
+
+def _normalizar(texto: str | None) -> str:
+    return re.sub(r'\W+', ' ', (texto or '').lower()).strip()
+
+
+def _curto(quando: datetime) -> str:
+    return f'{quando:%d/%m %Hh%M}'
+
+
+def conciliar_agenda(agenda: list, posts: list, agora: datetime, desde: datetime, ate: datetime,
+                     metricool: list | tuple = ()) -> tuple[list, list]:
+    """Um recibo por corte e rede do Instagram e do Facebook, mais os avisos do que não deu para conferir.
+
+    `posts` é a lista da coleta das redes (a mesma do importar_redes: plataforma, post_id, publicado_em, texto).
+    Um corte entra quando tem ao menos uma vaga entre `desde` e `ate`; as reposições são outra vaga do mesmo corte.
+    Rede sem nenhum post na leitura não é conferida: falha de coleta não pode virar alarme de post perdido.
+    `metricool`: recibos já feitos pelo Metricool, para o mesmo post não contar duas vezes."""
+    lidas = {p.get('plataforma') for p in posts}
+    avisos = [f'AVISO: {rede} NÃO CONFERIDO pela agenda: a coleta não trouxe nenhum post dessa rede'
+              for rede in REDES_WINDSOR.values() if rede not in lidas]
+    cortes = {}
+    for item in agenda:
+        vaga = datetime.fromisoformat(f"{item['dia']}T{item['hora']}").replace(tzinfo=FUSO)
+        for sigla in item.get('redes') or REDES_WINDSOR:
+            chave = (item['episodio'], Path(item['arquivo']).stem, REDES_WINDSOR[sigla])
+            cortes.setdefault(chave, {'titulo': item['titulo'].replace('#shorts', ''), 'vagas': []})['vagas'].append(vaga)
+    if not any(desde <= v <= ate for c in cortes.values() for v in c['vagas']):
+        avisos.append('AVISO: a agenda não tem corte no período; Instagram e Facebook não foram conferidos por ela')
+    ja_no_metricool = {(r['rede'], r.get('titulo'), r['agendado_para'][:10]) for r in metricool
+                       if r.get('agendado_para') and r['situacao'] != 'falhou'}
+
+    recibos = []
+    for (episodio, corte, rede), c in sorted(cortes.items()):
+        vagas = sorted(c['vagas'])
+        if rede not in lidas or not any(desde <= v <= ate for v in vagas):
+            continue
+        curto = titulo_do_post(c['titulo'])
+        if any((rede, curto, v.date().isoformat()) in ja_no_metricool for v in vagas):
+            continue
+        titulo = _normalizar(c['titulo'])
+        no_ar = sorted((p for p in posts if p.get('plataforma') == rede
+                        and f"{_normalizar(p.get('texto'))} ".startswith(f'{titulo} ')),
+                       key=lambda p: p.get('publicado_em') or '')
+        r = {'metricool_id': f'windsor:{episodio}:{corte}', 'rede': rede, 'status': 'windsor', 'detalhe': None,
+             'id_nativo': None, 'url': None, 'episodio': episodio, 'corte': corte, 'titulo': curto}
+        if no_ar:
+            saiu = datetime.fromisoformat(no_ar[0]['publicado_em'].replace('Z', '+00:00')).astimezone(FUSO)
+            vaga = max((v for v in vagas if v <= saiu + TOLERANCIA_WINDSOR), default=vagas[0])
+            r.update(situacao='entregue', id_nativo=str(no_ar[0]['post_id']))
+            if saiu - vaga > TOLERANCIA_WINDSOR:
+                r['detalhe'] = f'saiu {_curto(saiu)}, depois da vaga de {_curto(vaga)}'
+            if len(no_ar) > 1:
+                r['duplicado_de'] = str(no_ar[0]['post_id'])
+                r['detalhe'] = f'{len(no_ar)} posts na rede: ' + ', '.join(str(p['post_id']) for p in no_ar)
+        else:
+            proximas = [v for v in vagas if agora <= v + TOLERANCIA_WINDSOR]
+            vaga = proximas[0] if proximas else vagas[-1]
+            if proximas:
+                passadas = [v for v in vagas if v < proximas[0]]
+                r.update(situacao='pendente',
+                         detalhe=f'não saiu em {_curto(passadas[-1])}; remarcado' if passadas else None)
+            else:
+                r.update(situacao='atrasado',
+                         detalhe='não apareceu na leitura do Windsor; conferir na rede antes de repostar')
+        r['agendado_para'] = vaga.isoformat()
+        recibos.append(r)
+    return recibos, avisos
 
 
 def gravar(con, recibos: list, agora: datetime) -> int:

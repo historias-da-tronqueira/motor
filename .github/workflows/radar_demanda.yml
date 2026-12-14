@@ -3,12 +3,17 @@ on:
   workflow_dispatch:
     inputs:
       limite: {required: false, default: "30", description: "buscas nesta execução (~102 unidades de cota cada)"}
+  schedule:
+    - cron: "23 13 * * *"   # continua de onde parou até medir o banco inteiro; depois só confere e sai
 permissions:
   contents: write
 env:
   TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
 jobs:
   radar:
+    # Disparo automático só no motor público: no repositório dos dados o Actions não roda desde 05/12
+    # (cobrança) e, quando a cota voltar, rodaria em dobro com o motor. Disparo manual segue valendo nos dois.
+    if: (github.repository == 'historias-da-tronqueira/motor' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
