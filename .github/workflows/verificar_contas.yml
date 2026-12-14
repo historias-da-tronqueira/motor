@@ -17,10 +17,14 @@ on:
       - 'docs/lote/MANIFESTO_*.json'
       - 'tests/test_contas.py'
       - 'tests/test_agenda_youtube.py'
+      - 'scripts/saude_meta.py'
+      - 'tronqueira/saude_meta.py'
+      - 'tests/test_saude_meta.py'
 
 permissions:
   contents: read
   actions: read
+  issues: write   # só o aviso da Meta, quando não há repositório de dados separado (DADOS_TOKEN cobre o outro caso)
 
 concurrency:
   group: verificar-contas-do-canal
@@ -91,3 +95,35 @@ jobs:
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+      - name: Saúde do token de publicação da Meta (só leitura)
+        # Ciclo de vida do META_PAGE_TOKEN: validade, acesso a dados, revogação e permissões, sem publicar.
+        # Falha temporária não aciona ninguém; o que só o titular resolve vira a solicitação única do passo seguinte.
+        id: saude_meta
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          for t in test_saude_meta.py; do python3 -m unittest discover -s tests -p "$t"; done
+          python3 scripts/saude_meta.py --solicitacao "$RUNNER_TEMP/solicitacao-meta.md"
+        env:
+          META_PAGE_TOKEN: ${{ secrets.META_PAGE_TOKEN }}
+          META_PAGE_ID: ${{ secrets.META_PAGE_ID }}
+          META_IG_ID: ${{ secrets.META_IG_ID }}
+          META_AUTO_URL: ${{ vars.META_AUTO_URL }}   # endereço público do serviço META-AUTO (não é segredo); vazio = ferramenta local
+      - name: Solicitar a autorização do titular, ou fechar o aviso
+        # Uma issue no repositório dos dados (privado): o GitHub manda e-mail ao abrir. Enquanto o problema durar, o
+        # texto é atualizado sem novo e-mail; quando a verificação volta a passar, a issue é fechada sozinha.
+        if: ${{ !cancelled() && steps.saude_meta.outcome != 'skipped' }}
+        env:
+          GH_TOKEN: ${{ secrets.DADOS_TOKEN || github.token }}
+          R: ${{ env.TRONQUEIRA_REPO_DADOS }}
+          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          titulo="Meta: sua autorização é necessária"
+          aberta=$(gh issue list -R "$R" --state open --search "\"$titulo\" in:title" --json number --jq '.[0].number')
+          if [ -s "$RUNNER_TEMP/solicitacao-meta.md" ]; then
+            printf '\nVerificação: %s\n' "$URL" >> "$RUNNER_TEMP/solicitacao-meta.md"
+            if [ -n "$aberta" ]; then gh issue edit "$aberta" -R "$R" --body-file "$RUNNER_TEMP/solicitacao-meta.md"
+            else gh issue create -R "$R" --title "$titulo" --body-file "$RUNNER_TEMP/solicitacao-meta.md"; fi
+          elif [ "${{ steps.saude_meta.outcome }}" = "success" ] && [ -n "$aberta" ]; then
+            gh issue close "$aberta" -R "$R" --comment "A verificação diária confirmou a credencial nova: $URL"
+          fi

@@ -66,3 +66,35 @@ def conferir(escaleta: dict, blocos: list) -> list:
                                  'mantenha a hora ou marque "passagem_de_tempo": true e deixe a passagem clara na narração'})
         anterior = (cid, hora)
     return erros
+
+
+PASSAGEM_NA_NARRACAO = ('amanhec', 'anoitec', 'entardec', 'madrugada', 'de manhã', 'pela manhã', 'ao meio-dia',
+                        'o sol nasc', 'o sol se p', 'horas depois', 'no dia seguinte', 'naquela noite', 'à noite',
+                        'de noite', 'escureceu', 'clareou', 'dias depois', 'semanas depois', 'anos depois')
+
+
+def corrigir_hora(escaleta: dict, blocos: list) -> list:
+    """Conserta sozinho o C3, que é só de imagem (11/12/2026: o EP-0015 parou com 3 erros de C3 e nada mais, depois de
+    duas produções e três dias sem longo). Se a narração do bloco fala da passagem do tempo, marca
+    passagem_de_tempo; senão, a cena continua na hora do bloco anterior. Devolve a lista de avisos."""
+    if not cenarios(escaleta):
+        return []
+    avisos, anterior = [], None
+    for b in blocos:
+        tela = b.get('tela') or {}
+        if tela.get('continua'):
+            continue
+        cid = str(tela.get('cenario') or '').strip()
+        hora = str(tela.get('hora') or '').strip().lower()
+        if anterior and anterior[0] == cid and anterior[1] and hora and hora != anterior[1] \
+                and tela.get('passagem_de_tempo') is not True:
+            narr = (b.get('narracao') or '').lower()
+            if any(p in narr for p in PASSAGEM_NA_NARRACAO):
+                tela['passagem_de_tempo'] = True
+                avisos.append(f"bloco {b.get('ordem')}: passagem de tempo marcada ({anterior[1]} → {hora})")
+            else:
+                tela['hora'] = anterior[1]
+                avisos.append(f"bloco {b.get('ordem')}: hora mantida em {anterior[1]} (vinha {hora})")
+                hora = anterior[1]
+        anterior = (cid, hora)
+    return avisos

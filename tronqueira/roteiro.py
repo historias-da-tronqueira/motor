@@ -384,6 +384,7 @@ def gerar_roteiro(con, episode_id: str, modelo: str = 'claude-sonnet-5-5', minut
             resp = _chamar(con, pre + sufixo, modelo, sistema, usuario, max_saida, chamar)
             atos[a - 1] = (resp or {}).get('blocos') or atos[a - 1] or []
         blocos = continuidade.carimbar(direcao_arte.carimbar(_renumerar(atos), direcao), escaleta)
+        avisos_hora = continuidade.corrigir_hora(escaleta, blocos)
         rot = {'episode_id': episode_id, 'pauta_id': dossie['pauta_id'], 'categoria': dossie['categoria'],
                'titulo_de_trabalho': escaleta.get('titulo_de_trabalho'), 'escaleta': escaleta, 'blocos': blocos,
                'direcao_de_arte': direcao,
@@ -392,7 +393,8 @@ def gerar_roteiro(con, episode_id: str, modelo: str = 'claude-sonnet-5-5', minut
         erros = (checar_estrutura(blocos, minutos) + portao['erros'] + avaliar_execucao(blocos, pessoas, protege_menor=menor)
                  + continuidade.conferir(escaleta, blocos))
         historico.append({'rodada': rodada, 'atos_escritos': alvo_atos, 'erros': len(erros),
-                          'regras': sorted({e['regra'] for e in erros}), 'palavras': palavras(blocos)})
+                          'regras': sorted({e['regra'] for e in erros}), 'palavras': palavras(blocos),
+                          **({'hora_corrigida': avisos_hora} if avisos_hora else {})})
         if not erros:
             break
         erros_ato = _erros_por_ato(erros, blocos, minutos)
@@ -436,8 +438,11 @@ def reaproveitar_roteiro(con, episode_id: str, minutos: int) -> dict:
     pauta = rot.get('pauta_id')
     min_rot = rot.get('minutos') or minutos
     portao = avaliar(rot, carregar_claims(con), autores_da_pauta(con, pauta))
+    esc = rot.get('escaleta') or {}
+    continuidade.corrigir_hora(esc, blocos)
     erros = (checar_estrutura(blocos, min_rot) + portao['erros']
-             + avaliar_execucao(blocos, pessoas_reais(con, pauta), protege_menor=protege_menor(con, pauta)))
+             + avaliar_execucao(blocos, pessoas_reais(con, pauta), protege_menor=protege_menor(con, pauta))
+             + continuidade.conferir(esc, blocos))
     if erros:
         return {'ok': False, 'motivo': 'continua reprovado', 'regras': sorted({e['regra'] for e in erros})}
     rot['descricao_fontes'] = descricao_fontes(con, portao['claims_usadas'])

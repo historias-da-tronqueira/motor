@@ -106,8 +106,9 @@ def _longo(ep: str) -> tuple:
     return meta['titulo'], video
 
 
-def url_assinada(ep: str, arquivo: str) -> str:
-    nome = arquivo if arquivo.startswith('cortes__') else f'cortes__{arquivo}'
+def url_assinada(ep: str, arquivo: str, exato: bool = False) -> str:
+    """URL temporária do asset do release. Corte: arquivo sem o prefixo cortes__; exato=True usa o nome como está."""
+    nome = arquivo if exato or arquivo.startswith('cortes__') else f'cortes__{arquivo}'
     rel = json.loads(subprocess.run(['gh', 'api', f'repos/{repo_dados()}/releases/tags/midia-{ep}'], check=True,
                                     capture_output=True, text=True).stdout)
     ids = [a['id'] for a in rel['assets'] if a['name'] == nome]

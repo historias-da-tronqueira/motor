@@ -180,10 +180,37 @@ def baixar_corte(item: dict, pasta: Path) -> Path:
     return destino
 
 
+def url_do_corte(item: dict, pasta=None) -> str:
+    from agenda_manual import url_assinada
+    return url_assinada(item['episodio'], item['arquivo'])
+
+
+REDE_DO_REGISTRO = {'instagram': 'ig', 'facebook': 'fb'}
+
+
+def publicados_no_registro(registro) -> set:
+    """(episódio, corte, rede) já anotados como publicados em docs/registros/distribuicao.md, por qualquer via
+    (rotina do Windsor, motor ou à mão). É a guarda contra repetição quando a conta não pode ser lida na hora."""
+    feitos = set()
+    try:
+        linhas = Path(registro).read_text(encoding='utf-8').splitlines()
+    except (OSError, TypeError):
+        return feitos
+    for l in linhas:
+        m = re.match(r'\|\s*\d{4}-\d{2}-\d{2}\s*\|[^|]*\|\s*(EP-\d{4})\s*\|\s*corte_(\d+)\s*\|([^|]*)\|', l)
+        if not m:
+            continue
+        for nome, rede in REDE_DO_REGISTRO.items():
+            if nome in m.group(3).lower():
+                feitos.add((m.group(1), int(m.group(2)), rede))
+    return feitos
+
+
 def publicar(con, agenda: list, agora: datetime, cfg: dict, http=None, envio=meta, conferir=False,
-             hashtags=hashtags_do_longo, baixar=baixar_corte) -> list:
+             hashtags=hashtags_do_longo, baixar=baixar_corte, registro=None, ler_conta=True) -> list:
     """[(episodio, item, status)] do que foi feito (ou seria feito, com conferir=True)."""
     http = meta._http(http)
+    no_registro = publicados_no_registro(registro) if registro else set()
     pendentes = []
     for it in vencidos(agenda, agora):
         for rede in redes_do_item(it):
@@ -194,11 +221,11 @@ def publicar(con, agenda: list, agora: datetime, cfg: dict, http=None, envio=met
             pendentes.append((it, rede, chave, st))
     if not pendentes:
         return []
-    publicados = ja_publicados(cfg, http)
+    publicados = ja_publicados(cfg, http) if ler_conta else {}
     feitos, pasta, tags = [], Path(tempfile.mkdtemp()), {}
     for it, rede, chave, st in pendentes:
         ep, q = it['episodio'], quando(it)
-        if ja_saiu(publicados, rede, it):
+        if (ep, int(it['n']), rede) in no_registro and not it.get('reposicao') or ja_saiu(publicados, rede, it):
             if not conferir:
                 _registrar(con, ep, chave, q, 'ok', id_externo='já publicado (encontrado na conta)')
             feitos.append((ep, chave, 'já publicado'))
@@ -217,7 +244,7 @@ def publicar(con, agenda: list, agora: datetime, cfg: dict, http=None, envio=met
             if ep not in tags:
                 tags[ep] = hashtags(ep)
             texto = legenda(it, tags[ep])
-            arq = baixar(it, pasta)
+            arq = url_do_corte(it) if getattr(envio, 'usa_url', False) else baixar(it, pasta)
             fn = envio.reel_instagram if rede == 'ig' else envio.reel_facebook
             ident = fn(arq, texto, cfg, http)
             _registrar(con, ep, chave, q, 'ok', id_externo=str(ident))
@@ -229,7 +256,7 @@ def publicar(con, agenda: list, agora: datetime, cfg: dict, http=None, envio=met
     return feitos
 
 
-def anotar(registro: Path, agora: datetime, feitos: list) -> None:
+def anotar(registro: Path, agora: datetime, feitos: list, via: str = 'Meta direto') -> None:
     linhas = []
     for ep, chave, st in feitos:
         if not st.startswith('ok '):
@@ -237,7 +264,7 @@ def anotar(registro: Path, agora: datetime, feitos: list) -> None:
         rede, _, n = chave.split('_')
         nome = 'instagram' if rede == 'ig' else 'facebook'
         linhas.append(f"| {agora.astimezone(BRT):%Y-%m-%d} | {agora.astimezone(BRT):%H:%M} | {ep} | corte_{n} | "
-                      f"{nome} (Meta direto, {st[3:]}) | publicador próprio do motor |")
+                      f"{nome} ({via}, {st[3:]}) | publicador próprio do motor |")
     if linhas:
         with open(registro, 'a', encoding='utf-8') as f:
             f.write('\n'.join(linhas) + '\n')
@@ -252,29 +279,43 @@ def main():
     a.add_argument('--registro')
     args = a.parse_args()
     nomes = ('META_PAGE_TOKEN', 'META_PAGE_ID', 'META_IG_ID', 'META_APP_ID')
-    if not all(os.environ.get(k) for k in nomes):
-        print('sem credenciais da Meta nos secrets: nada a fazer')
-        return 0
-    cfg = {k: os.environ[k] for k in nomes}
+    cfg = {k: os.environ.get(k, '') for k in nomes}
     agora = datetime.fromisoformat(args.agora) if args.agora else datetime.now(timezone.utc)
     http = meta._http(None)
-    try:
-        conferir_contas(cfg, http)
-    except Exception as e:   # noqa: BLE001
-        print(f'Meta suspensa: {e}')       # token inválido ou conta divergente: nada é escrito
+    envio, ler_conta = None, True
+    if all(cfg.values()):
+        try:
+            conferir_contas(cfg, http)
+            envio = meta
+            print('Meta direto: página e Instagram batem com os secrets')
+        except Exception as e:   # noqa: BLE001
+            print(f'Meta direto suspensa: {e}')
+    if envio is None and os.environ.get('WINDSOR_API_KEY'):
+        from tronqueira import windsor
+        try:
+            acoes = windsor.acoes_disponiveis('instagram') + windsor.acoes_disponiveis('facebook_organic')
+            faltam = {'create_video_post', 'create_reel'} - set(acoes)
+            if faltam:
+                raise windsor.ErroWindsor(f'ações ausentes: {sorted(faltam)}')
+            envio, ler_conta = windsor.Envio(), False
+            print('Windsor: chave conferida, ações de Reel disponíveis (guarda: banco + registro de distribuição)')
+        except Exception as e:   # noqa: BLE001
+            print(f'Windsor suspenso: {e}')
+    if envio is None:
+        print('nenhuma via de publicação disponível (token da Meta inválido e sem chave do Windsor): nada escrito')
         return 1
-    print('contas conferidas: página e Instagram batem com os secrets')
     con = sqlite3.connect(args.banco)
     preparar(con)
     agenda = carregar_agenda(args.agenda)
     print(f'{len(agenda)} cortes na fila (plano do YouTube + agenda manual)')
-    feitos = publicar(con, agenda, agora, cfg, http, conferir=args.conferir)
+    feitos = publicar(con, agenda, agora, cfg, http, envio=envio, conferir=args.conferir, registro=args.registro,
+                      ler_conta=ler_conta)
     for f in feitos:
         print(*f)
     if not feitos:
         print('nada vencido agora')
     if args.registro and not args.conferir:
-        anotar(Path(args.registro), agora, feitos)
+        anotar(Path(args.registro), agora, feitos, 'Windsor API' if getattr(envio, 'usa_url', False) else 'Meta direto')
     return 1 if any(st.startswith('erro') for _, _, st in feitos) else 0
 
 

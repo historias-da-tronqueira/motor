@@ -205,3 +205,80 @@ def test_reposicao_nao_some_atras_do_corte_original(tmp_path):
     ]), encoding='utf-8')
     fila = pr.carregar_agenda([manual])
     assert [(i['dia'], bool(i.get('reposicao'))) for i in fila] == [('2026-12-05', False), ('2026-12-20', True)]
+
+
+def test_registro_de_distribuicao_vira_guarda_contra_repeticao(tmp_path):
+    reg = tmp_path / 'distribuicao.md'
+    reg.write_text('| 2026-12-09 | 18:13 | EP-0009 | corte_1 | instagram (Windsor, 1801) | rotina |\n'
+                   '| 2026-12-09 | 18:14 | EP-0009 | corte_1 | facebook (Windsor, reel 99) | rotina |\n', encoding='utf-8')
+    assert pr.publicados_no_registro(reg) == {('EP-0009', 1, 'ig'), ('EP-0009', 1, 'fb')}
+    con, envio = _con(), Envio()
+    feitos = pr.publicar(con, [ITEM], AS_18H10, CFG, Http(), envio=envio, registro=reg, ler_conta=False,
+                         hashtags=lambda ep: [], baixar=lambda it, p: p / 'c.mp4')
+    assert envio.chamadas == [] and all(st == 'já publicado' for _, _, st in feitos)
+
+
+def test_envio_por_url_do_windsor_nao_baixa_o_arquivo(monkeypatch):
+    class EnvioUrl(Envio):
+        usa_url = True
+    monkeypatch.setattr(pr, 'url_do_corte', lambda it, pasta=None: 'https://exemplo/corte.mp4')
+    con, envio = _con(), EnvioUrl()
+
+    def nao_baixa(it, p):
+        raise AssertionError('não devia baixar')
+
+    feitos = pr.publicar(con, [ITEM], AS_18H10, CFG, Http(), envio=envio, ler_conta=False,
+                         hashtags=lambda ep: ['#A'], baixar=nao_baixa)
+    assert [st for _, _, st in feitos] == ['ok IG-1', 'ok FB-1']
+
+
+def test_windsor_monta_as_acoes_e_mascara_a_chave():
+    from tronqueira import windsor
+
+    class R:
+        def __init__(self, status, corpo):
+            self.status_code, self._c, self.text = status, corpo, str(corpo)
+
+        def json(self):
+            return self._c
+
+    class H:
+        def __init__(self, resp):
+            self.resp, self.chamadas = resp, []
+
+        def post(self, url, params=None, json=None, timeout=None):
+            self.chamadas.append((url, params, json))
+            return self.resp
+
+    h = H(R(200, {'result': {'media_id': '1797'}}))
+    e = windsor.Envio(chave='SEGREDO', http=h)
+    assert e.reel_instagram('https://v', 'legenda') == '1797'
+    url, params, corpo = h.chamadas[0]
+    assert url.endswith('/instagram/actions') and corpo['params']['is_ai_generated'] is True
+    assert corpo['account'] == windsor.CONTA_IG and params == {'api_key': 'SEGREDO'}
+    h2 = H(R(403, 'write_actions_disabled for key SEGREDO'))
+    try:
+        windsor.Envio(chave='SEGREDO', http=h2).reel_facebook('https://v', 'x')
+        assert False
+    except windsor.ErroWindsor as err:
+        assert 'SEGREDO' not in str(err) and '403' in str(err)
+    assert windsor.identificador('Published Reel. Video id: 1181660534365396.') == '1181660534365396'
+
+
+def test_longo_no_facebook_pelo_windsor_agenda_com_horario_utc(monkeypatch):
+    from tronqueira import windsor
+    chamadas = []
+
+    class H:
+        def post(self, url, params=None, json=None, timeout=None):
+            chamadas.append(json)
+
+            class R:
+                status_code, text = 200, 'Scheduled video post. Video id: 555.'
+
+                def json(self):
+                    raise ValueError
+            return R()
+
+    vid = windsor.Envio(chave='k', http=H()).video_facebook('https://v', 'T', 'D', agendar_em=4070988000)
+    assert vid == '555' and chamadas[0]['params']['scheduled_publish_time'] == '2099-01-01T22:00:00Z'

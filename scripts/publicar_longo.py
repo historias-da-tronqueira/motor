@@ -78,13 +78,21 @@ def main():
 def facebook_agendado(ep: str, meta: dict, quando: str, envio=None, baixar_=None) -> str | None:
     """O mesmo longo na Página, agendado para a mesma hora (11/12/2026: tudo publica sozinho). Sem credenciais da
     Meta, ou com erro, só avisa: o YouTube já saiu e não é desfeito por causa do Facebook."""
-    if not all(os.environ.get(k) for k in ('META_PAGE_TOKEN', 'META_PAGE_ID', 'META_APP_ID')):
-        print('Facebook: sem credenciais da Meta, longo não agendado na Página')
-        return None
-    if envio is None:
+    pela_url = None
+    if envio is None and os.environ.get('WINDSOR_API_KEY'):
+        # 13/12: via de reserva enquanto a conta de desenvolvedor da Meta está travada. O vídeo vai por URL
+        # temporária do release (o Windsor aceita até ~100 MB; o passo do workflow prepara video_1080p_windsor.mp4).
+        from tronqueira import windsor
+        from agenda_manual import url_assinada
+        envio = windsor.Envio().video_facebook
+        pela_url = lambda e, n, p: url_assinada(e, 'video_1080p_windsor.mp4', exato=True)   # noqa: E731
+    elif envio is None:
+        if not all(os.environ.get(k) for k in ('META_PAGE_TOKEN', 'META_PAGE_ID', 'META_APP_ID')):
+            print('Facebook: sem credenciais da Meta nem chave do Windsor, longo não agendado na Página')
+            return None
         from tronqueira import meta as meta_api
         envio = meta_api.video_facebook
-    baixar_ = baixar_ or baixar
+    baixar_ = baixar_ or pela_url or baixar
     alvo = metricas.datetime.fromisoformat(quando.replace('Z', '+00:00'))
     if (alvo - metricas.datetime.now(metricas.timezone.utc)).total_seconds() < 15 * 60:
         print('Facebook: estreia perto demais para agendar (mínimo de 10 min); fica para a conferência')

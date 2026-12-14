@@ -27,12 +27,22 @@ jobs:
       META_PAGE_TOKEN: ${{ secrets.META_PAGE_TOKEN }}      # o mesmo longo agendado na Página (11/12)
       META_PAGE_ID: ${{ secrets.META_PAGE_ID }}
       META_APP_ID: ${{ secrets.META_APP_ID }}
+      WINDSOR_API_KEY: ${{ secrets.WINDSOR_API_KEY }}      # 13/12: Facebook pelo Windsor enquanto a Meta direta está travada
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/dados
         if: env.TRONQUEIRA_REPO_DADOS != github.repository
         with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_TOKEN }}"}
       - run: pip install -q requests
+      - name: Vídeo para o Windsor (até 92 MB)
+        if: env.WINDSOR_API_KEY != ''
+        continue-on-error: true
+        env:
+          EPISODIO: ${{ inputs.episodio }}
+        run: |
+          [[ "$EPISODIO" =~ ^EP-[0-9]{4}$ ]] || { echo "entrada inválida"; exit 1; }
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          bash scripts/preparar_windsor.sh "$EPISODIO" "$TRONQUEIRA_REPO_DADOS"
       # Entradas por env, validadas (auditoria de 04/12, S17-02).
       - env:
           EPISODIO: ${{ inputs.episodio }}

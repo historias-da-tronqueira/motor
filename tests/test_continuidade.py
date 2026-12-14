@@ -31,3 +31,23 @@ def test_descricao_fixa_hora_e_estado_entram_no_prompt():
     p = prompt_imagem(b, 'umbanda')
     assert 'encruzilhada de terra sob uma gameleira' in p and 'interior de Goiás, anos 1950' in p
     assert 'Time of day: night' in p and 'Continuity: roupa molhada da chuva' in p
+
+
+def test_hora_que_pula_sem_aviso_na_narracao_fica_na_hora_anterior():
+    blocos = [_b(1, 'c1', 'noite'), _b(2, 'c1', 'dia'), _b(3, 'c2', 'dia')]
+    avisos = ct.corrigir_hora(ESC, blocos)
+    assert blocos[1]['tela']['hora'] == 'noite' and len(avisos) == 1
+    assert ct.conferir(ESC, blocos) == []
+
+
+def test_narracao_que_fala_do_tempo_vira_passagem_de_tempo():
+    blocos = [_b(1, 'c1', 'noite'), {**_b(2, 'c1', 'amanhecer'), 'narracao': 'Quando amanheceu, o barracão estava vazio.'}]
+    ct.corrigir_hora(ESC, blocos)
+    assert blocos[1]['tela']['hora'] == 'amanhecer' and blocos[1]['tela']['passagem_de_tempo'] is True
+    assert ct.conferir(ESC, blocos) == []
+
+
+def test_corrigir_nao_mexe_em_cenario_errado_nem_em_roteiro_antigo():
+    blocos = [_b(1, 'c1', 'noite'), _b(2, 'c9', 'dia')]
+    assert ct.corrigir_hora(ESC, blocos) == [] and blocos[1]['tela']['hora'] == 'dia'
+    assert ct.corrigir_hora({}, [_b(1, 'x', 'noite'), _b(2, 'x', 'dia')]) == []

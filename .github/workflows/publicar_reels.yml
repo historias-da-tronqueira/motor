@@ -32,6 +32,7 @@ jobs:
       META_PAGE_ID: ${{ secrets.META_PAGE_ID }}
       META_IG_ID: ${{ secrets.META_IG_ID }}
       META_APP_ID: ${{ secrets.META_APP_ID }}
+      WINDSOR_API_KEY: ${{ secrets.WINDSOR_API_KEY }}      # 13/12: via de reserva enquanto a conta de dev da Meta está travada
       HOMOLOGADA: ${{ vars.META_PUBLICACAO_HOMOLOGADA }}
       MODO: ${{ inputs.modo || 'agendado' }}
     steps:
@@ -50,16 +51,20 @@ jobs:
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
         run: python3 scripts/publicar_shorts.py --simular
       - name: Conferir ou publicar
+        id: pub
         run: |
-          if [ "$HOMOLOGADA" = "sim" ] && [ "$MODO" != "conferir" ]; then
+          ATIVO=$(python3 -c "import json;print('sim' if json.load(open('data/publicador_reels.json')).get('ativo') else '')" 2>/dev/null || true)
+          if { [ "$HOMOLOGADA" = "sim" ] || [ "$ATIVO" = "sim" ]; } && [ "$MODO" != "conferir" ]; then
+            echo "publicou=sim" >> "$GITHUB_OUTPUT"
             python scripts/publicar_reels.py --banco estado/tronqueira.db --agenda agenda_shorts.json data/agenda_shorts_manual.json \
               --registro docs/registros/distribuicao.md
           else
             echo "modo conferir (META_PUBLICACAO_HOMOLOGADA=${HOMOLOGADA:-vazio}, modo=$MODO): nada será publicado"
-            python scripts/publicar_reels.py --banco estado/tronqueira.db --agenda agenda_shorts.json data/agenda_shorts_manual.json --conferir
+            python scripts/publicar_reels.py --banco estado/tronqueira.db --agenda agenda_shorts.json data/agenda_shorts_manual.json --conferir \
+              --registro docs/registros/distribuicao.md
           fi
       - name: Gravar estado e registro
-        if: always() && env.HOMOLOGADA == 'sim' && env.MODO != 'conferir'
+        if: always() && steps.pub.outputs.publicou == 'sim'
         run: |
           bash scripts/estado.sh gravar estado/tronqueira.db || echo "estado não gravado (outro escritor): a conta continua sendo a guarda"
           cd "${DADOS_DIR:-.}"
