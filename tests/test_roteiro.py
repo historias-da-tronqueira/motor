@@ -387,6 +387,9 @@ def test_json_com_frase_antes_e_cerca():
     from tronqueira.modelos import _json_do_texto
     assert _json_do_texto('Aqui está o ato:\n```json\n{"blocos": [1]}\n```') == {'blocos': [1]}
     assert _json_do_texto('Segue.\n{"blocos": []}\nQualquer coisa') == {'blocos': []}
+    # resposta, correção e resposta final (EP-0015, 14/12): vale o último objeto
+    t = '{"cortes":[{"bloco_inicial":15}]}\n\nCorreção: passa de 90 s. Resposta final:\n\n{"cortes":[]}'
+    assert _json_do_texto(t) == {'cortes': []}
     import pytest
     with pytest.raises(ValueError):
         _json_do_texto('nada aqui')

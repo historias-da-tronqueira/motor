@@ -175,6 +175,20 @@ def _json_do_texto(texto: str):
             return json.loads(c)
         except ValueError:
             continue
+    # Vários objetos no texto (o modelo responde, se corrige e manda uma "resposta final"): vale o último objeto
+    # completo. Em 14/12 a escolha de cortes extras do EP-0015 veio assim e caiu inteira como resposta inválida.
+    objetos, dec, k = [], json.JSONDecoder(), s.find('{')
+    while 0 <= k < len(s):
+        try:
+            obj, fim = dec.raw_decode(s, k)
+        except ValueError:
+            k = s.find('{', k + 1)
+            continue
+        if isinstance(obj, dict):
+            objetos.append(obj)
+        k = s.find('{', fim)
+    if objetos:
+        return objetos[-1]
     raise ValueError('sem JSON na resposta')
 
 

@@ -167,4 +167,4 @@ def test_pedido_de_cortes_exige_que_o_trecho_se_situe_sozinho():
     cortes.escolher_extras(con, 'EP-T', rot, tl, [], chamar=chamar)
     assert pedidos and all('quem é o personagem' in p for p in pedidos)
     ops = [r[0] for r in con.execute('SELECT op_id FROM operations')]
-    assert 'EP-T:cortes:extras:v2' in ops
+    assert 'EP-T:cortes:extras:v3' in ops

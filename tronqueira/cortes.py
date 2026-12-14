@@ -214,11 +214,14 @@ def escolher_extras(con, ep, rot, tl, existentes: list, maximo: int = MAX_EXTRAS
                        REGRA_CONTEXTO,
                        f'Capa: de 2 a 4 palavras NO TOTAL, em 1 ou 2 linhas de até {MAX_CAPA} caracteres cada, diferente das capas existentes: '
                        + '; '.join(' '.join(c.get('capa') or []) for c in existentes) + '.',
-                       'Duração de um corte = fim_s do bloco final menos inicio_s do bloco inicial.'],
+                       'Duração de um corte = fim_s do bloco final menos inicio_s do bloco inicial. Se a soma passar '
+                       'um pouco da janela, mantenha a proposta: o sistema confere e encurta o fim sozinho.',
+                       'Responda com um único objeto JSON, sem texto nem correção depois dele.'],
             'titulo_do_episodio': rot.get('titulo_de_trabalho'),
             'titulos_existentes': [c.get('titulo') for c in existentes], 'blocos': blocos_com_tempo(rot, tl)}
-    # v2 (13/12): com REGRA_CONTEXTO; o pedido muda, então não reaproveita a resposta antiga do livro-caixa
-    r = _chamar(con, f'{ep}:cortes:extras:v2', MODELO, SISTEMA, json.dumps(base, ensure_ascii=False), 2000, chamar) or {}
+    # v2 (13/12): com REGRA_CONTEXTO; v3 (14/12): um único JSON e o aviso de que o fim é ajustado. O pedido muda,
+    # então não reaproveita a resposta antiga do livro-caixa
+    r = _chamar(con, f'{ep}:cortes:extras:v3', MODELO, SISTEMA, json.dumps(base, ensure_ascii=False), 2000, chamar) or {}
     bons, usados = [], list(proibidos)
     for c in (r.get('cortes') or [])[:maximo]:
         if not isinstance(c, dict):
