@@ -125,3 +125,22 @@ def test_extras_aceita_resposta_vazia():
     r = cortes.escolher_extras(db.conectar(':memory:'), 'EP-U', rot, tl, [],
                                chamar=lambda *a, **k: ({'cortes': []}, {'input_tokens': 10, 'output_tokens': 10}))
     assert r['ok'] and r['cortes'] == []
+
+
+def test_emenda_entre_blocos_com_alguns_centesimos_de_sobra_e_encaixada():
+    # 14/12: o único corte do EP-0015 (revisão nota 5) caiu em "tempos fora de ordem" por jitter na emenda dos blocos
+    tl = {'cenas': [{'inicio': 10.0, 'duracao_s': 4.0}, {'inicio': 14.0, 'duracao_s': 4.0}]}
+    cenas = [{'palavras': [['era', 0.1, 1.0], ['uma', 1.2, 3.9], ['vez', 3.95, 4.2]]},
+             {'palavras': [['ela', -0.1, 0.6], ['fugiu', 0.7, 2.0], ['pela', 2.1, 3.0], ['parede', 3.1, 4.25]]}]
+    p = cortes.juntar_palavras(cenas, tl, 0, 1)
+    assert [x[1] for x in p] == sorted(x[1] for x in p)
+    assert all(0 <= a <= f <= 8.0 for _, a, f in p)
+    assert p[2] == ('vez', 3.95, 4.0) and p[3][1] == 4.0
+
+
+def test_desvio_grande_nao_e_mascarado_e_o_erro_aponta_a_palavra():
+    tl = {'cenas': [{'inicio': 0.0, 'duracao_s': 4.0}, {'inicio': 4.0, 'duracao_s': 4.0}]}
+    cenas = [{'palavras': [['a', 0.1, 0.5], ['b', 3.0, 3.5]]}, {'palavras': [['c', -2.0, -1.5], ['d', 1.0, 1.4]]}]
+    p = cortes.juntar_palavras(cenas, tl, 0, 1)
+    erros = cortes.checar_legenda(p * 1, 8.0)
+    assert any('fora de ordem' in e and '"c"' in e for e in erros)

@@ -320,10 +320,7 @@ def montar(cenas: list, tl: dict, video_longo: Path, corte: dict, destino: Path,
         video = tmp / 'video.mp4'
         render._fundir_imagens(clipes, [tl['cenas'][k]['duracao_s'] for k in range(i, j + 1)], video, tmp,
                                [render.FUSAO_IMAGEM_S] * (len(clipes) - 1))
-        palavras = []
-        for k in range(i, j + 1):
-            base = tl['cenas'][k]['inicio'] - t0
-            palavras += [(p, base + a, base + f) for p, a, f in (cenas[k].get('palavras') or [])]
+        palavras = juntar_palavras(cenas, tl, i, j)
         ass = tmp / 'legenda.ass'
         ass.write_text(legenda_ass(palavras, corte.get('capa'), total), encoding='utf-8')
         destino = Path(destino)
@@ -389,14 +386,48 @@ def validar_vertical(video, total: float, palavras: list) -> dict:
     return {'ok': not erros, 'erros': erros, 'lufs': lufs}
 
 
+FOLGA_LEGENDA_S = 0.35   # o alinhamento por bloco erra por alguns centésimos na emenda entre um áudio e o seguinte
+
+
+def juntar_palavras(cenas: list, tl: dict, i: int, j: int) -> list:
+    """Palavras com tempo, das cenas i..j, no relógio do corte. Cada áudio de bloco tem seu próprio alinhamento, e a
+    última palavra de um bloco às vezes passa alguns centésimos do fim dele, ou a primeira do seguinte começa um pouco
+    antes da anterior: foi isso que reprovou o único corte do EP-0015 em 14/12 ("tempos fora de ordem"), com revisão
+    nota 5. Desvio de até FOLGA_LEGENDA_S é encaixado (no limite do bloco e em ordem); desvio maior fica como veio, e
+    o portão continua reprovando, porque aí a transcrição falhou de verdade."""
+    t0 = tl['cenas'][i]['inicio']
+    saida = []
+    for k in range(i, j + 1):
+        base, dur = tl['cenas'][k]['inicio'] - t0, tl['cenas'][k]['duracao_s']
+        for p, a, f in (cenas[k].get('palavras') or []):
+            if -FOLGA_LEGENDA_S <= a < 0:
+                a = 0.0
+            if dur < f <= dur + FOLGA_LEGENDA_S:
+                f = dur
+            if dur < a <= dur + FOLGA_LEGENDA_S:
+                a = dur
+            if f < a and a - f <= FOLGA_LEGENDA_S:
+                f = a
+            a, f = base + a, base + f
+            if saida and a < saida[-1][1] and saida[-1][1] - a <= FOLGA_LEGENDA_S:
+                a, f = saida[-1][1], max(f, saida[-1][1])
+            saida.append((p, a, f))
+    return saida
+
+
 def checar_legenda(palavras: list, total: float) -> list:
     """Sem palavras com tempo não há legenda confirmada: o corte não sai (auditoria S06-07/S07-11)."""
     if not palavras:
         return ['sem legenda: nenhuma palavra com tempo (transcrição falhou)']
     erros = []
-    inicios = [a for _, a, _ in palavras]
-    if any(a < -0.05 or f > total + 0.5 or f < a for _, a, f in palavras) or inicios != sorted(inicios):
-        erros.append('legenda com tempos fora do corte ou fora de ordem')
+    fora = [(n, p, a, f) for n, (p, a, f) in enumerate(palavras) if a < -0.05 or f > total + 0.5 or f < a]
+    if not fora:
+        fora = [(n, palavras[n][0], palavras[n][1], palavras[n][2]) for n in range(1, len(palavras))
+                if palavras[n][1] < palavras[n - 1][1]]
+    if fora:
+        n, p, a, f = fora[0]
+        erros.append(f'legenda com tempos fora do corte ou fora de ordem (palavra {n + 1} "{p}" em {a:.2f}-{f:.2f}s '
+                     f'de {total:.2f}s; {len(fora)} no total)')
     if len(palavras) / max(total, 0.1) < PALAVRAS_POR_S_MIN:
         erros.append(f'legenda rala: {len(palavras)} palavras em {total:.1f}s')
     if (palavras[-1][2] - palavras[0][1]) / max(total, 0.1) < COBERTURA_MIN:
