@@ -23,7 +23,7 @@ RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ))
 
 CAMBIO = float(os.environ.get('CAMBIO_USD_BRL', '5.60'))
-TETO_MES_CENTAVOS = 16000
+TETO_MES_CENTAVOS = 28000   # igual a tronqueira/livro_caixa.py (13/12/2026)
 DIAS_DE_AVISO = 7                 # uma semana de longo diário
 TITULO = 'Aviso: saldo para a produção'
 # Custo por longo quando ainda não há episódios medidos (livro-caixa de novembro): Anthropic e Gemini.

@@ -4,7 +4,8 @@ Roda no motor duas vezes por dia e faz no máximo uma coisa de cada tipo por exe
 1. Publicar: o episódio VALIDADO mais antigo que ainda não está no calendário vai para a próxima data livre às 19h
    (hoje, se ainda der tempo e hoje não tiver estreia). Dispara publicar_longo.yml, que sobe no YouTube, agenda o
    mesmo longo na Página do Facebook e grava o calendário.
-2. Produzir: se o estoque à frente (estreias depois de hoje + validados ainda sem data) for menor que ESTOQUE, dispara
+2. Produzir: se o estoque à frente (estreias depois de hoje + validados ainda sem data) for menor que ESTOQUE, ou se
+   estiver no RITMO_DUPLO (dois longos por dia, de 14 a 31/12/2026), até MAX_PRODUCOES_DIA por dia, dispara
    produzir.yml com a próxima pauta da fila (data/fila_longos.json) que nunca virou episódio. Pauta que já gerou um
    episódio, mesmo reprovado, não volta sozinha: a reprovação dupla do EP-0014 (07 e 09/12) mostra que repetir às cegas
    só gasta. Esgotada a fila, usa as pautas com parecer que nunca foram usadas, alternando a linha editorial.
@@ -28,6 +29,10 @@ BRT = timezone(timedelta(hours=-3))
 HORA_ESTREIA = time(19, 0)
 LIMITE_PUBLICAR_HOJE = time(17, 30)      # o envio leva uns 10 min e o YouTube exige horário futuro
 ESTOQUE = 2                              # longos prontos ou agendados à frente de hoje
+MAX_PRODUCOES_DIA = 2                    # a agenda roda 4 vezes por dia (atraso do cron do GitHub); nunca mais de 2 por dia
+# 13/12/2026 (titular, com recarga de US$ 15 na Anthropic): dois longos produzidos por dia até o fim de dezembro, mesmo
+# com o estoque em dia. Publicar continua um por dia; o excedente vira cortes para os Reels e estoque para janeiro.
+RITMO_DUPLO = (date(2026, 12, 14), date(2026, 12, 31))
 MINUTOS = 7
 GRUPO_ESTADO = ('Produzir episódio', 'Cortes extras em lote', 'Métricas do canal', 'Importar métricas das redes',
                 'Traduzir títulos (es e en)', 'Livro - capítulo', 'Livro - ilustrações', 'Backup do banco de estado',
@@ -79,6 +84,20 @@ def proxima_pauta(con, fila: list) -> str | None:
     return (outras or livres or [None])[0]
 
 
+def producoes_hoje(con, agora: datetime) -> int:
+    """Episódios criados hoje (dia de Brasília), aprovados ou não: o que reprovou também gastou."""
+    inicio = datetime.combine(agora.astimezone(BRT).date(), time(0, 0), BRT).astimezone(timezone.utc)
+    try:
+        return con.execute('SELECT COUNT(*) FROM episodes WHERE created_at >= ?',
+                           (inicio.strftime('%Y-%m-%d %H:%M:%S'),)).fetchone()[0]
+    except sqlite3.OperationalError:          # banco sem a coluna (testes antigos)
+        return 0
+
+
+def ritmo_duplo(agora: datetime) -> bool:
+    return RITMO_DUPLO[0] <= agora.astimezone(BRT).date() <= RITMO_DUPLO[1]
+
+
 def decidir(con, calendario: list, fila: list, agora: datetime, producao_ocupada: bool) -> dict:
     acoes = []
     pendentes = validados_sem_data(con, calendario)
@@ -88,9 +107,12 @@ def decidir(con, calendario: list, fila: list, agora: datetime, producao_ocupada
         acoes.append({'acao': 'publicar', 'episodio': pendentes[0], 'quando': quando_utc(d), 'data': d.isoformat()})
         if d == agora.astimezone(BRT).date():
             a_frente -= 1                      # estreia hoje: deixa de ser estoque à frente
+    feitas = producoes_hoje(con, agora)
     if producao_ocupada:
         acoes.append({'acao': 'esperar', 'motivo': 'já há tarefa do estado rodando ou na fila'})
-    elif a_frente < ESTOQUE:
+    elif feitas >= MAX_PRODUCOES_DIA:
+        acoes.append({'acao': 'nada', 'motivo': f'já houve {feitas} produções hoje (máximo {MAX_PRODUCOES_DIA})'})
+    elif a_frente < ESTOQUE or ritmo_duplo(agora):
         p = proxima_pauta(con, fila)
         acoes.append({'acao': 'produzir', 'pauta': p} if p else
                      {'acao': 'sem_pauta', 'motivo': 'nenhuma pauta com parecer sobrando'})

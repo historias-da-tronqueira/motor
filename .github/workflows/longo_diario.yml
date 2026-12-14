@@ -6,7 +6,9 @@ name: Longo diário (produzir e publicar sozinho)
 on:
   schedule:
     - cron: '13 11 * * *'    # 08h13 de Brasília
+    - cron: '13 14 * * *'    # 11h13 (13/12: o cron do GitHub atrasa horas; com 4 disparos as 2 produções do dia cabem)
     - cron: '13 17 * * *'    # 14h13 de Brasília
+    - cron: '13 20 * * *'    # 17h13
   workflow_dispatch:
 permissions:
   contents: read

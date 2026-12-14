@@ -45,7 +45,7 @@ def test_relatorio_tem_canal_e_videos(monkeypatch):
     con = sqlite3.connect(':memory:')
     metricas.coletar(con, 'tk', date(2026, 12, 10), get_falso)
     md = metricas.relatorio_semanal(con, 'tk', date(2026, 12, 10), get_falso, gasto_centavos=2150)
-    assert 'Horas em 365 dias' in md and 'Gasto de produção no mês | R$ 21,50 de R$ 160,00' in md and '| Xangô | Longo | D+1 |' in md
+    assert 'Horas em 365 dias' in md and 'Gasto de produção no mês | R$ 21,50 de R$ 280,00' in md and '| Xangô | Longo | D+1 |' in md
     assert 'estimativa total do Analytics' in md and 'Ganhos' in md
     assert '62%' in md
 

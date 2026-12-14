@@ -114,3 +114,38 @@ def test_falha_do_facebook_nao_derruba_o_youtube(monkeypatch):
 
     assert pl.facebook_agendado('EP-0015', {'titulo': 'T'}, '2099-01-01T22:00:00Z', envio=envio,
                                 baixar_=lambda e, n, p: p / n) is None
+
+
+def _banco_com_data(linhas):
+    con = _banco()
+    con.execute('ALTER TABLE episodes ADD COLUMN created_at TEXT')
+    con.executemany('INSERT INTO episodes VALUES (?,?,?,?)', linhas)
+    return con
+
+
+DIA_15 = datetime(2026, 12, 15, 14, 13, tzinfo=timezone.utc)      # 11h13 em Brasília, dentro do ritmo duplo
+
+
+def test_ritmo_duplo_produz_mesmo_com_estoque_em_dia_ate_duas_por_dia():
+    cal = CAL + [{'episodio': 'EP-0020', 'data': '2026-12-16'}, {'episodio': 'EP-0021', 'data': '2026-12-17'}]
+    uma = _banco_com_data([('EP-0022', 'VALIDADO', 'Z98', '2026-12-15 11:40:00')])
+    assert _acoes(ld.decidir(uma, cal + [{'episodio': 'EP-0022', 'data': '2026-12-18'}], FILA, DIA_15, False)) == [
+        ('produzir', 'E27', None)]
+    duas = _banco_com_data([('EP-0022', 'VALIDADO', 'Z98', '2026-12-15 11:40:00'),
+                            ('EP-0023', 'FALHA', 'Z97', '2026-12-15 13:00:00')])
+    r = ld.decidir(duas, cal + [{'episodio': 'EP-0022', 'data': '2026-12-18'}], FILA, DIA_15, False)
+    assert _acoes(r) == [('nada', None, None)] and 'máximo 2' in r['acoes'][0]['motivo']
+
+
+def test_dia_de_brasilia_conta_a_producao_da_madrugada_em_utc_como_do_dia_anterior():
+    # 15/12 às 01:00 UTC ainda é 14/12 em Brasília
+    con = _banco_com_data([('EP-0022', 'VALIDADO', 'Z98', '2026-12-15 01:00:00'),
+                           ('EP-0023', 'VALIDADO', 'Z97', '2026-12-14 20:00:00')])
+    assert ld.producoes_hoje(con, DIA_15) == 0
+    assert ld.producoes_hoje(con, datetime(2026, 12, 15, 2, 0, tzinfo=timezone.utc)) == 2
+
+
+def test_depois_de_dezembro_volta_a_regra_do_estoque():
+    cal = CAL + [{'episodio': 'EP-0020', 'data': '2027-01-03'}, {'episodio': 'EP-0021', 'data': '2027-01-04'}]
+    assert _acoes(ld.decidir(_banco_com_data([]), cal, FILA, datetime(2027, 1, 2, 14, 13, tzinfo=timezone.utc),
+                             False)) == [('nada', None, None)]

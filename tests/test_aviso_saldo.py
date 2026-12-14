@@ -55,10 +55,10 @@ def test_avisa_quando_sobra_menos_de_uma_semana_e_nao_avisa_com_folga(tmp_path):
 
 
 def test_teto_desconta_o_mes_e_ignora_livro(tmp_path):
-    con = _banco(episodios=[('EP-0013', 'claude', 15000, '2026-12-05'), ('LIVRO-1', 'x', 9000, '2026-12-05'),
+    con = _banco(episodios=[('EP-0013', 'claude', 27000, '2026-12-05'), ('LIVRO-1', 'x', 9000, '2026-12-05'),
                             ('EP-0012', 'claude', 9000, '2026-11-30')])
-    t = av.teto(con, date(2026, 12, 9))
-    assert t['gasto_brl'] == 150.0 and t['longos_restantes'] == 0
+    t = av.teto(con, date(2026, 12, 9))       # teto de R$ 280 desde 13/12/2026: sobram R$ 10, menos que um longo
+    assert t['gasto_brl'] == 270.0 and t['longos_restantes'] == 0
 
 
 def test_custo_por_longo_usa_os_episodios_completos(tmp_path):
@@ -72,4 +72,4 @@ def test_custo_por_longo_usa_os_episodios_completos(tmp_path):
 def test_texto_em_reais_com_virgula(tmp_path):
     r = av.avaliar(_banco(), date(2026, 12, 9), _registros(tmp_path))
     t = av.texto(r)
-    assert 'US$ 7,17' in t and 'R$ 113,73' in t and 'sobram R$ 160,00' in t
+    assert 'US$ 7,17' in t and 'R$ 113,73' in t and 'sobram R$ 280,00' in t

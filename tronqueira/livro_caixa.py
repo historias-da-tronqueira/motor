@@ -34,7 +34,7 @@ TETO_VIDEO_CENTAVOS = 1200  # R$ 12 por vídeo (decisão de 15/11/2026; era R$ 1
 TETO_VIDEO_EXCECOES = {'EP-0004': 1550,   # 15/11/2026: R$13,50 (defeitos de roteiro) e depois R$15,50 (refazer a parte ibérica)
                        'EP-0008': 1250,   # 24/11/2026 (titular): R$12,20 p/ terminar o enquadramento dos cortes; 28/11 (titular): +R$0,30 p/ os cortes extras
                        'EP-0009': 1350}   # 24/11/2026 (titular): terminar a Maria Mulambo, parada no teto nas imagens
-TETO_MES_CENTAVOS = 16000   # R$ 160 por mês (titular, 28/11/2026, para 3 longos por semana e 2 Shorts por dia; era R$ 100 desde 13/11)
+TETO_MES_CENTAVOS = 28000   # R$ 280 por mês (titular, 13/12/2026, para 2 longos produzidos por dia até 31/12; era R$ 160 desde 28/11, e R$ 100 desde 13/11). Reavaliar em 01/01/2027.
 # Projetos com limite à parte, fora do teto mensal do canal: o prefixo do op_id antes do primeiro "-".
 # LIVRO: livros do canal (antologia e teste de colorir), R$ 30 no total (titular, 28/11/2026: "Aceito o limite").
 TETOS_PROJETO = {'LIVRO': 3000}
