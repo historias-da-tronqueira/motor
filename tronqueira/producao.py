@@ -170,7 +170,7 @@ def produzir(con, ep: str, pasta: Path, guarda, minutos: int = 7, chamar=None, p
     # episódio pronto cujos cortes ficaram para trás (ex.: teto atingido no meio, EP-0004): refaz só os cortes,
     # com voz e imagens da guarda (operações já pagas) e sem novo render
     so_cortes = (estado == 'VALIDADO' and (pasta / 'video_1080p.mp4').exists()
-                 and (pasta / 'video_1080p.timeline.json').exists() and not (pasta / 'cortes' / 'cortes.json').exists())
+                 and (pasta / 'video_1080p.timeline.json').exists() and _sem_cortes(pasta))
     if estado in ('MIDIA', 'RENDER') or so_cortes:
         pasta_voz, pasta_img = pasta / 'voz', pasta / 'imagens'
         try:
@@ -294,6 +294,18 @@ def _cortar(con, ep, rot, cenas, pasta, guarda, chamar, centrar) -> dict:
     return {'ok': all(f['ok'] for f in feitos), 'cortes': feitos,
             'reprovados_na_revisao': [{'blocos': [c['bloco_inicial'], c['bloco_final']], 'titulo': c.get('titulo'),
                                        'erros': c['revisao']['erros']} for c in reprovados]}
+
+
+def _sem_cortes(pasta: Path) -> bool:
+    """Sem cortes.json, ou com ele vazio: o EP-0015 e o EP-0016 gravaram [] porque a revisão cega leu "true" como
+    inválido (13/12). Retomar o episódio refaz os cortes; as escolhas e os pareceres já pagos vêm do livro-caixa."""
+    arq = pasta / 'cortes' / 'cortes.json'
+    if not arq.exists():
+        return True
+    try:
+        return not json.loads(arq.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return True
 
 
 def cortes_extras(con, ep: str, pasta: Path, guarda, chamar=None, centrar=visao.centro_do_assunto, transcrever=None) -> dict:

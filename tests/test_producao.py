@@ -248,3 +248,13 @@ def test_texto_aprovado_fica_na_guarda_e_nao_e_pedido_de_novo(tmp_path, monkeypa
                    chamar_revisor=revisor_aprova, conferir=None, recortar=None, chamar=contar, centrar=None)
     assert rel['estado_final'] == 'VALIDADO' and pedidos.count('embalagem') == 1 and pedidos.count('promessa') == 1
     assert rel['etapas']['embalagem_texto']['reaproveitado'] is True
+
+
+def test_cortes_vazios_contam_como_sem_cortes(tmp_path):
+    from tronqueira import producao
+    assert producao._sem_cortes(tmp_path)
+    (tmp_path / 'cortes').mkdir()
+    (tmp_path / 'cortes' / 'cortes.json').write_text('[]', encoding='utf-8')
+    assert producao._sem_cortes(tmp_path)
+    (tmp_path / 'cortes' / 'cortes.json').write_text('[{"arquivo": "corte_1.mp4", "ok": true}]', encoding='utf-8')
+    assert not producao._sem_cortes(tmp_path)

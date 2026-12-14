@@ -45,9 +45,32 @@ def pedido(narracao: list, titulo: str, capa) -> str:
                       ensure_ascii=False)
 
 
+def normalizar(p):
+    """O revisor às vezes responde "true", "false" e "5" como texto (EP-0013, EP-0015 e EP-0016, 09 a 13/12). Antes,
+    isso tornava o parecer inválido e o corte saía reprovado como "sem parecer válido", mesmo com nota 5 e tudo true:
+    foi assim que o EP-0015 e o EP-0016 ficaram sem nenhum corte. Texto inequívoco vira o valor; o resto fica como veio
+    (e continua inválido)."""
+    if not isinstance(p, dict):
+        return p
+    q = dict(p)
+    for k in PERGUNTAS:
+        v = q.get(k)
+        if isinstance(v, str) and v.strip().lower() in ('true', 'false'):
+            q[k] = v.strip().lower() == 'true'
+    n = q.get('nota')
+    if isinstance(n, str):
+        try:
+            q['nota'] = float(n.strip().replace(',', '.'))
+        except ValueError:
+            pass
+    if isinstance(q.get('nota'), float) and q['nota'].is_integer():
+        q['nota'] = int(q['nota'])
+    return q
+
+
 def valido(p) -> bool:
     return (isinstance(p, dict) and all(isinstance(p.get(k), bool) for k in PERGUNTAS)
-            and isinstance(p.get('nota'), (int, float)))
+            and isinstance(p.get('nota'), (int, float)) and not isinstance(p.get('nota'), bool))
 
 
 def julgar(p: dict) -> list:
@@ -64,7 +87,7 @@ def revisar(con, op_base: str, narracao: list, titulo: str, capa, chamar) -> dic
     texto = pedido(narracao, titulo, capa)
     parecer = None
     for vez in (1, 2):
-        r = _chamar(con, op_base + (f':r{vez}' if vez > 1 else ''), REVISOR, SISTEMA, texto, 800, chamar)
+        r = normalizar(_chamar(con, op_base + (f':r{vez}' if vez > 1 else ''), REVISOR, SISTEMA, texto, 800, chamar))
         if valido(r):
             parecer = r
             break

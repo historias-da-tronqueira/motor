@@ -45,3 +45,22 @@ def test_corte_reprovado_sai_com_o_motivo():
     bons, ruins = rc.filtrar(db.conectar(':memory:'), 'EP-T', ROT,
                              [{'bloco_inicial': 6, 'bloco_final': 8, 'titulo': 't', 'capa': None}], chamar)
     assert not bons and ruins[0]['revisao']['erros'] == ['não se entende sozinho']
+
+
+def test_parecer_com_true_e_nota_em_texto_vale_como_parecer():
+    # 13/12: o EP-0015 (b08-b12) e o EP-0016 (b23-b27) tiveram nota "5" e tudo "true", e saíram sem corte
+    texto = {k: ('false' if k == 'detalhe_inventado' else 'true') for k in rc.PERGUNTAS}
+    chamadas = []
+
+    def chamar(modelo, sistema, usuario, max_saida):
+        chamadas.append(1)
+        return {**texto, 'nota': '5', 'motivo': 'ok'}, USO
+    r = rc.revisar(db.conectar(':memory:'), 'EP-T:cortes:revisao:b08-b12', ['x'], 't', None, chamar)
+    assert r['ok'] is True and len(chamadas) == 1 and r['parecer']['nota'] == 5
+
+
+def test_texto_ambiguo_continua_invalido_e_false_em_texto_reprova():
+    assert not rc.valido(rc.normalizar({**BOM, 'gancho': 'sim'}))
+    assert not rc.valido(rc.normalizar({**BOM, 'nota': True}))
+    p = rc.normalizar({**BOM, 'recompensa': 'False', 'nota': '3'})
+    assert rc.valido(p) and rc.julgar(p) == ['só promete, não entrega nada antes do fim']
