@@ -410,9 +410,14 @@ def juntar_palavras(cenas: list, tl: dict, i: int, j: int) -> list:
     for k in range(i, j + 1):
         base, dur = tl['cenas'][k]['inicio'] - t0, tl['cenas'][k]['duracao_s']
         for p, a, f in (cenas[k].get('palavras') or []):
-            if -FOLGA_LEGENDA_S <= a < 0:
+            # 14/12 (EP-0015): "Contam" em -1,68 a 0,10 s. A palavra começa antes do bloco e termina dentro dele: só o
+            # fim dela soa no corte. Palavra que cruza a borda é encaixada nela, por maior que seja o desvio do começo;
+            # palavra inteira fora do bloco não soa no corte e sai da legenda.
+            if f <= 0 or a >= dur + FOLGA_LEGENDA_S:
+                continue
+            if a < 0 < f:
                 a = 0.0
-            if dur < f <= dur + FOLGA_LEGENDA_S:
+            if a < dur < f:
                 f = dur
             if dur < a <= dur + FOLGA_LEGENDA_S:
                 a = dur

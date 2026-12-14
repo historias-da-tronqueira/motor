@@ -138,11 +138,18 @@ def test_emenda_entre_blocos_com_alguns_centesimos_de_sobra_e_encaixada():
     assert p[2] == ('vez', 3.95, 4.0) and p[3][1] == 4.0
 
 
-def test_desvio_grande_nao_e_mascarado_e_o_erro_aponta_a_palavra():
+def test_palavra_que_cruza_a_borda_e_encaixada_e_a_que_fica_fora_sai():
+    # EP-0015, 14/12: "Contam" em -1,68 a 0,10 s no primeiro bloco do corte
     tl = {'cenas': [{'inicio': 0.0, 'duracao_s': 4.0}, {'inicio': 4.0, 'duracao_s': 4.0}]}
-    cenas = [{'palavras': [['a', 0.1, 0.5], ['b', 3.0, 3.5]]}, {'palavras': [['c', -2.0, -1.5], ['d', 1.0, 1.4]]}]
+    cenas = [{'palavras': [['Contam', -1.68, 0.10], ['que', 0.2, 0.5], ['b', 3.0, 3.5]]},
+             {'palavras': [['c', -2.0, -1.5], ['d', 1.0, 1.4], ['e', 3.8, 4.9], ['f', 5.0, 5.5]]}]
     p = cortes.juntar_palavras(cenas, tl, 0, 1)
-    erros = cortes.checar_legenda(p * 1, 8.0)
+    assert p[0] == ('Contam', 0.0, 0.10) and 'c' not in [x[0] for x in p] and 'f' not in [x[0] for x in p]
+    assert ('e', 7.8, 8.0) in p and not any('fora de ordem' in e for e in cortes.checar_legenda(p, 8.0))
+
+
+def test_desvio_grande_dentro_do_bloco_nao_e_mascarado_e_o_erro_aponta_a_palavra():
+    erros = cortes.checar_legenda([('a', 0.1, 0.5), ('b', 3.0, 3.5), ('c', 2.0, 2.5), ('d', 5.0, 5.4)], 8.0)
     assert any('fora de ordem' in e and '"c"' in e for e in erros)
 
 
