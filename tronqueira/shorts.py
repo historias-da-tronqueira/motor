@@ -139,6 +139,27 @@ def a_enviar(plano: list[dict], agora: datetime) -> list[dict]:
 
 
 ESTOQUE_MINIMO_DIAS = 3          # auditoria S00-03/S08-13/S20-01: avisar antes de faltar Short, sem baixar o portão
+ESTOQUE_AVISO_DIAS = 5           # 19/12/2026: o aviso sai com folga de 2 dias para repor antes de cair no mínimo
+MAX_CORTES_POR_LONGO = 6         # 3 da produção + até 3 extras (05/12/2026), o mesmo teto de cortes_extras_sessao
+
+
+def mesclar_cortes(do_release: list, do_ramo: list | None) -> list:
+    """cortes.json que vale para o episódio. Os cortes feitos na sessão do Claude ficam na branch cortes-extras, num
+    cortes.json que repete os do release e acrescenta os novos no fim (19/12/2026: 11 cortes ficaram fora do YouTube
+    porque o publicador só lia o release). Vale o do ramo quando é mais longo e começa igual ao do release."""
+    do_release = list(do_release or [])
+    if not do_ramo or len(do_ramo) <= len(do_release):
+        return do_release
+    if [c.get('arquivo') for c in do_ramo[:len(do_release)]] != [c.get('arquivo') for c in do_release]:
+        return do_release
+    return list(do_ramo)
+
+
+def com_espaco_para_cortes(longos: list[dict]) -> list[str]:
+    """Episódios com longo no ar que ainda aceitam cortes extras (menos de MAX_CORTES_POR_LONGO aprovados), dos que
+    têm menos cortes para os que têm mais: é por onde começar a repor."""
+    com_espaco = [lg for lg in longos if lg.get('video_id') and len(lg.get('cortes') or []) < MAX_CORTES_POR_LONGO]
+    return [lg['episodio'] for lg in sorted(com_espaco, key=lambda lg: (len(lg.get('cortes') or []), lg['episodio']))]
 
 
 def estoque(plano: list[dict], longos: list[dict], agora: datetime) -> dict:
@@ -157,4 +178,5 @@ def estoque(plano: list[dict], longos: list[dict], agora: datetime) -> dict:
     return {'enviados': len(futuros), 'prontos': len(prontos), 'por_dia': por_dia,
             'dias_enviados': round(dias_enviados, 1), 'dias_total': round(dias_total, 1),
             'rendimento': round(sum(len(lg['cortes']) for lg in com_cortes) / len(com_cortes), 2) if com_cortes else None,
-            'longos_com_cortes': len(com_cortes), 'abaixo_do_minimo': dias_total < ESTOQUE_MINIMO_DIAS}
+            'longos_com_cortes': len(com_cortes), 'abaixo_do_minimo': dias_total < ESTOQUE_MINIMO_DIAS,
+            'abaixo_do_aviso': dias_total < ESTOQUE_AVISO_DIAS, 'repor_em': com_espaco_para_cortes(longos)}

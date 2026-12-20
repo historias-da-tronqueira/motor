@@ -174,3 +174,67 @@ def test_alerta_de_estoque_abre_uma_vez_e_fecha_quando_recupera():
     assert P.alertar_estoque(baixo, gh) is None                       # já aberta: não duplica
     assert P.alertar_estoque({**baixo, 'dias_total': 5.0, 'abaixo_do_minimo': False}, gh) == 'fechada'
     assert any('state=closed' in x for c in chamadas for x in c)
+
+
+def test_cortes_da_branch_cortes_extras_entram_quando_completam_o_release():
+    rel = [{'arquivo': 'corte_1.mp4'}, {'arquivo': 'corte_2.mp4'}, {'arquivo': 'corte_3.mp4'}]
+    ramo = rel + [{'arquivo': 'corte_4.mp4', 'extra': True}, {'arquivo': 'corte_5.mp4', 'extra': True}]
+    assert shorts.mesclar_cortes(rel, ramo) == ramo                       # os feitos na sessão entram no plano
+    assert shorts.mesclar_cortes(rel, None) == rel                        # episódio sem nada na branch
+    assert shorts.mesclar_cortes(rel, rel[:2]) == rel                     # branch mais curta não apaga corte
+    outro = [{'arquivo': 'corte_9.mp4'}] + ramo[1:]
+    assert shorts.mesclar_cortes(rel, outro) == rel                       # começo diferente: não adivinha
+    assert shorts.mesclar_cortes([], [{'arquivo': 'corte_1.mp4'}]) == [{'arquivo': 'corte_1.mp4'}]
+
+
+def test_estoque_avisa_com_folga_e_diz_por_onde_repor():
+    lg = [longo('EP-0001', date(2026, 11, 27), n=6), longo('EP-0002', date(2026, 11, 28), n=1),
+          longo('EP-0003', date(2026, 11, 29), n=0), longo('EP-0004', date(2026, 11, 30), vid=None, n=0)]
+    plano = shorts.planejar(lg, {}, AGORA)
+    est = shorts.estoque(plano[:4], lg, AGORA)                            # 4 Shorts a 1 por dia: 4 dias
+    assert est['dias_total'] == 4.0 and not est['abaixo_do_minimo'] and est['abaixo_do_aviso']
+    # EP-0001 já tem 6 cortes; EP-0004 ainda não estreou: ficam de fora
+    assert est['repor_em'] == ['EP-0003', 'EP-0002']
+
+
+def test_alerta_abre_abaixo_de_5_dias_e_reconhece_a_issue_antiga():
+    import json as _j
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from scripts import publicar_shorts as P
+    criadas, abertas = [], []
+
+    def gh(*a, **k):
+        if a[0].endswith('issues?state=open&per_page=50'):
+            return _j.dumps(abertas)
+        if a[0].endswith('/issues'):
+            criadas.append(a)
+        return '{}'
+    quatro = {'dias_total': 4.0, 'enviados': 6, 'prontos': 2, 'por_dia': 2, 'rendimento': 3.0,
+              'abaixo_do_minimo': False, 'abaixo_do_aviso': True, 'repor_em': ['EP-0021', 'EP-0013']}
+    assert P.alertar_estoque(quatro, gh) == 'aberta'
+    assert 'EP-0021, EP-0013' in ' '.join(criadas[0])
+    abertas.append({'number': 3, 'title': 'Estoque de Shorts abaixo de 3 dias'})
+    assert P.alertar_estoque(quatro, gh) is None                          # a issue do título antigo vale como aberta
+    assert P.alertar_estoque({**quatro, 'dias_total': 6.0, 'abaixo_do_aviso': False}, gh) == 'fechada'
+
+
+def test_video_do_corte_vem_da_branch_quando_nao_esta_no_release(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from scripts import publicar_shorts as P
+
+    def sem_release(ep, nome, pasta):
+        raise subprocess.CalledProcessError(1, 'gh')
+    monkeypatch.setattr(P, 'baixar', sem_release)
+    monkeypatch.setattr(P, 'do_ramo', lambda ep, nome: b'mp4' if nome == 'corte_5.mp4' else None)
+    arq = P.baixar_corte('EP-0009', 'corte_5.mp4', tmp_path)
+    assert arq.read_bytes() == b'mp4'
+    try:
+        P.baixar_corte('EP-0009', 'corte_7.mp4', tmp_path)
+        assert False, 'corte que não existe em lugar nenhum tem de falhar'
+    except subprocess.CalledProcessError:
+        pass
