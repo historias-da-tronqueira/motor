@@ -92,8 +92,12 @@ def dia_do_video(v) -> datetime:
 
 
 def separar_envios(vids):
-    """Shorts no canal: (antigos sem chave: título -> instante, com chave: chave -> instante, recusados)."""
+    """Shorts no canal: (antigos sem chave: título -> instante, com chave: chave -> instante, recusados).
+    Chave repetida (o mesmo corte enviado duas vezes): vale o envio mais antigo, e cada cópia entra em ocupados com
+    um nome próprio, para a vaga dela continuar ocupada. Antes (19/12/2026) a última cópia lida apagava as outras, e o
+    plano punha um corte novo no mesmo horário de uma cópia já agendada."""
     ocupados, por_chave, recusados = {}, {}, set()
+    copias = 0
     for v in vids:
         tit = v['snippet']['title']
         chave = shorts.chave_de_tags(v['snippet'].get('tags'))
@@ -103,7 +107,15 @@ def separar_envios(vids):
             recusados.add(chave or tit)
             continue
         if chave:
-            por_chave[chave] = dia_do_video(v)
+            quando = dia_do_video(v)
+            if chave in por_chave:
+                copias += 1
+                cedo, tarde = sorted((por_chave[chave], quando))
+                por_chave[chave] = cedo
+                ocupados[f'{chave} (cópia {copias})'] = tarde
+                print(f'AVISO: {chave} está no canal mais de uma vez; a cópia de {tarde.isoformat()} ocupa a vaga')
+            else:
+                por_chave[chave] = quando
         else:
             ocupados[tit] = dia_do_video(v)
     return ocupados, por_chave, recusados
