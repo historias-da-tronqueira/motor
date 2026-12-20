@@ -29,6 +29,9 @@ jobs:
         if: env.TRONQUEIRA_REPO_DADOS != github.repository
         with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_TOKEN }}"}
       - run: pip install -q requests
+      - name: Baixar o estado (só leitura)
+        # os IDs conhecidos completam a lista de envios do canal, que às vezes omite vídeo (20/12/2026)
+        run: bash scripts/estado.sh baixar estado/tronqueira.db || echo "estado indisponível; segue só com a lista do canal"
       - env:
           GH_TOKEN: ${{ secrets.DADOS_TOKEN || github.token }}
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
@@ -41,6 +44,7 @@ jobs:
           ARGS=""
           if [ "$SIMULAR" = "sim" ] || [ "$SIMULAR" = "true" ]; then ARGS="--simular"; fi
           if [ "$ETIQUETAR" = "sim" ] || [ "$ETIQUETAR" = "true" ]; then ARGS="$ARGS --etiquetar"; fi
+          if [ -s estado/tronqueira.db ]; then ARGS="$ARGS --banco estado/tronqueira.db"; fi
           python3 scripts/publicar_shorts.py $ARGS
       - uses: actions/upload-artifact@v4
         # artefato de repositório público é baixável por qualquer conta: só no repositório dos dados (privado)
