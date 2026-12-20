@@ -238,3 +238,23 @@ def test_video_do_corte_vem_da_branch_quando_nao_esta_no_release(tmp_path, monke
         assert False, 'corte que não existe em lugar nenhum tem de falhar'
     except subprocess.CalledProcessError:
         pass
+
+
+def test_corte_enviado_duas_vezes_mantem_as_duas_vagas_ocupadas():
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from scripts import publicar_shorts as P
+
+    def v(t, quando):
+        return {'snippet': {'title': t, 'tags': ['tronqueira-ep-0001-c1'], 'publishedAt': quando},
+                'status': {'uploadStatus': 'processed'}}
+    # a cópia agendada vem antes na listagem, como no canal em 19/12/2026
+    vids = [v('Corte #shorts', '2026-11-30T15:00:00Z'), v('Corte #shorts', '2026-11-28T15:00:00Z')]
+    ocupados, por_chave, _ = P.separar_envios(vids)
+    assert por_chave['tronqueira-ep-0001-c1'] == datetime(2026, 11, 28, 15, 0, tzinfo=timezone.utc)
+    assert list(ocupados.values()) == [datetime(2026, 11, 30, 15, 0, tzinfo=timezone.utc)]
+    lg = [longo('EP-0001', date(2026, 11, 27), n=5)]
+    plano = shorts.planejar(lg, ocupados, AGORA, por_chave)
+    novos = [(p['dia'], p['hora']) for p in plano if not p['enviado']]
+    assert (date(2026, 11, 30), '12:00') not in novos                     # a vaga da cópia não recebe outro corte
