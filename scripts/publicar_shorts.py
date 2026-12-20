@@ -29,6 +29,44 @@ def baixar(ep, nome, pasta):
     return Path(pasta) / nome
 
 
+RAMO_EXTRAS = 'cortes-extras'
+
+
+def do_ramo(ep, nome):
+    """Conteúdo bruto de <ep>/<nome> na branch cortes-extras do repositório dos dados, ou None se não houver."""
+    from tronqueira.config import repo_dados
+    r = subprocess.run(['gh', 'api', '-H', 'Accept: application/vnd.github.raw',
+                        f'repos/{repo_dados()}/contents/{ep}/{nome}?ref={RAMO_EXTRAS}'], capture_output=True)
+    return r.stdout if r.returncode == 0 and r.stdout else None
+
+
+def cortes_do_episodio(ep, pasta) -> list:
+    """cortes.json do release, completado pelos cortes feitos na sessão (branch cortes-extras)."""
+    try:
+        do_release = json.loads(baixar(ep, 'cortes__cortes.json', pasta).read_text(encoding='utf-8'))
+    except subprocess.CalledProcessError:
+        do_release = []
+    bruto = do_ramo(ep, 'cortes.json')
+    try:
+        ramo = json.loads(bruto) if bruto else None
+    except ValueError:
+        ramo = None
+    return shorts.mesclar_cortes(do_release, ramo if isinstance(ramo, list) else None)
+
+
+def baixar_corte(ep, arquivo, pasta) -> Path:
+    """O vídeo do corte vem do release midia-<EP> ou, se foi feito na sessão, da branch cortes-extras."""
+    try:
+        return baixar(ep, f'cortes__{arquivo}', pasta)
+    except subprocess.CalledProcessError:
+        bruto = do_ramo(ep, arquivo)
+        if not bruto:
+            raise
+        destino = Path(pasta) / f'{ep}_{arquivo}'
+        destino.write_bytes(bruto)
+        return destino
+
+
 def envios_do_canal(tk):
     canal = youtube.get(f'{youtube.API}/channels', {'part': 'contentDetails', 'mine': 'true'}, tk)['items'][0]
     up = canal['contentDetails']['relatedPlaylists']['uploads']
@@ -110,24 +148,32 @@ def etiquetar(tk, vids, plano, simular: bool, http=None) -> list:
     return feitos
 
 
-TITULO_ALERTA = 'Estoque de Shorts abaixo de 3 dias'
+TITULO_ALERTA = 'Estoque de Shorts abaixo de 5 dias'
+TITULOS_ANTIGOS = ('Estoque de Shorts abaixo de 3 dias',)
 
 
 def alertar_estoque(est, gh=None):
-    """Abre a issue de alerta quando o estoque total cai abaixo de 3 dias e a fecha quando volta. Uma só aberta por vez
-    (o publicador real roda uma vez por dia; as simulações não alertam)."""
+    """Abre a issue de alerta quando o estoque total cai abaixo de 5 dias (folga de 2 dias antes do mínimo de 3) e a
+    fecha quando volta. Uma só aberta por vez (o publicador real roda uma vez por dia; as simulações não alertam).
+    A issue diz por onde repor: os episódios no ar que ainda aceitam cortes extras."""
     gh = gh or (lambda *a, **k: subprocess.run(['gh', 'api', *a], capture_output=True, text=True, check=True, **k).stdout)
     from tronqueira.config import repo_dados
     repo = repo_dados()
     abertas = [i for i in json.loads(gh(f'repos/{repo}/issues?state=open&per_page=50') or '[]')
-               if i.get('title') == TITULO_ALERTA and 'pull_request' not in i]
+               if i.get('title') in (TITULO_ALERTA, *TITULOS_ANTIGOS) and 'pull_request' not in i]
     texto = (f"Estoque de Shorts: {est['dias_total']} dias ({est['enviados']} agendados no YouTube e {est['prontos']} cortes "
              f"prontos, a {est['por_dia']} por dia). Rendimento: {est['rendimento']} cortes aprovados por longo. "
-             'O portão de qualidade não baixa: o que repõe estoque é produzir longos.')
-    if est['abaixo_do_minimo'] and not abertas:
+             'O portão de qualidade não baixa: repõe-se com cortes extras dos longos já no ar '
+             '(scripts/cortes_extras_sessao.py, sem API paga) e produzindo longos.')
+    if est.get('repor_em'):
+        texto += ' Episódios que ainda aceitam cortes extras, dos com menos cortes primeiro: ' + ', '.join(est['repor_em']) + '.'
+    if est['abaixo_do_minimo']:
+        texto = 'ABAIXO DO MÍNIMO DE 3 DIAS. ' + texto
+    alerta = est.get('abaixo_do_aviso', est['abaixo_do_minimo'])
+    if alerta and not abertas:
         gh(f'repos/{repo}/issues', '-f', f'title={TITULO_ALERTA}', '-f', f'body={texto}')
         return 'aberta'
-    if not est['abaixo_do_minimo'] and abertas:
+    if not alerta and abertas:
         for i in abertas:
             gh(f"repos/{repo}/issues/{i['number']}/comments", '-f', f'body=Estoque recuperado. {texto}')
             gh('-X', 'PATCH', f"repos/{repo}/issues/{i['number']}", '-f', 'state=closed')
@@ -150,10 +196,7 @@ def main():
         for e in cal:
             ep = e['episodio']
             meta = json.loads(baixar(ep, 'metadados.json', tmp).read_text(encoding='utf-8'))
-            try:
-                cortes = json.loads(baixar(ep, 'cortes__cortes.json', tmp).read_text(encoding='utf-8'))
-            except subprocess.CalledProcessError:
-                cortes = []
+            cortes = cortes_do_episodio(ep, tmp)
             meta_por_ep[ep] = meta
             longos.append({'episodio': ep, 'data': date.fromisoformat(e['data']), 'video_id': e.get('youtube_video_id'),
                            'titulo': meta['titulo'],
@@ -171,7 +214,8 @@ def main():
         Path('estoque_shorts.json').write_text(json.dumps(est, ensure_ascii=False, indent=1), encoding='utf-8')
         print(f"ESTOQUE: {est['dias_enviados']} dias já agendados no YouTube, {est['dias_total']} dias contando os "
               f"{est['prontos']} cortes prontos; rendimento {est['rendimento']} cortes por longo "
-              f"({est['longos_com_cortes']} longos)" + (' — ABAIXO DE 3 DIAS' if est['abaixo_do_minimo'] else ''))
+              f"({est['longos_com_cortes']} longos)" + (' — ABAIXO DE 3 DIAS' if est['abaixo_do_minimo'] else
+                                                         ' — abaixo de 5 dias' if est['abaixo_do_aviso'] else ''))
         if not args.simular:
             alertar_estoque(est)
         fila = shorts.a_enviar(plano, agora)
@@ -192,7 +236,7 @@ def main():
                      'status': {'privacyStatus': 'private', 'publishAt': p['instante'].isoformat().replace('+00:00', 'Z'),
                                 'selfDeclaredMadeForKids': False, 'containsSyntheticMedia': True,
                                 'embeddable': True, 'license': 'youtube'}}
-            arq = baixar(p['episodio'], f"cortes__{p['arquivo']}", tmp)
+            arq = baixar_corte(p['episodio'], p['arquivo'], tmp)
             try:
                 vid = youtube.enviar_video(tk, arq, corpo)
             except Exception as e:  # noqa: BLE001 — um corte com falha não segura os outros
