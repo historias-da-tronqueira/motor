@@ -53,11 +53,3 @@ jobs:
           if [ "$ENVIAR" = "sim" ]; then modo=(--guardar release); else modo=(--sem-enviar); fi
           python3 scripts/cortes_extras_sessao.py montar --banco estado/tronqueira.db --episodio "$EPISODIO" \
             --pasta "cx/$EPISODIO" --escolhas escolhas.json "${modo[@]}"
-      - name: Cortes para conferência
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: cortes-${{ inputs.episodio }}
-          path: cx/${{ inputs.episodio }}/cortes/corte_*.mp4
-          retention-days: 3
-          if-no-files-found: ignore
