@@ -36,6 +36,12 @@ def _cfg() -> dict:
     return {k: os.environ[k] for k in ('META_PAGE_TOKEN', 'META_PAGE_ID', 'META_IG_ID', 'META_APP_ID')}
 
 
+def _cfg_pagina() -> dict:
+    """Só o que a Página usa. O longo na Página não depende do Instagram: exigir META_IG_ID aqui derrubou o
+    Facebook de todos os longos de 14 a 20/12 (KeyError no publicar_longo.yml, que não passava esse secret)."""
+    return {k: os.environ[k] for k in ('META_PAGE_TOKEN', 'META_PAGE_ID', 'META_APP_ID')}
+
+
 def _http(http):
     if http is not None:
         return http
@@ -78,7 +84,7 @@ def reel_facebook(arquivo, descricao: str, cfg: dict | None = None, http=None) -
 def video_facebook(arquivo, titulo: str, descricao: str, cfg: dict | None = None, http=None,
                    agendar_em: int | None = None) -> str:
     """Vídeo na Página. agendar_em (epoch UTC, de 10 min a 29 dias à frente) deixa o post agendado em vez de público."""
-    cfg, http = cfg or _cfg(), _http(http)
+    cfg, http = cfg or _cfg_pagina(), _http(http)
     tk = cfg['META_PAGE_TOKEN']
     arquivo = Path(arquivo)
     tamanho = arquivo.stat().st_size

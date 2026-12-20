@@ -125,3 +125,24 @@ def test_homologacao_facebook_transfere_sem_finalizar(tmp_path):
     http = Http([Resp({'video_id': 'V1'}), Resp({'success': True})])
     assert meta.preparar_reel_facebook(arquivo, 'teste', CFG, http) == 'V1'
     assert len(http.chamadas) == 2
+
+
+def test_longo_na_pagina_nao_exige_instagram(tmp_path, monkeypatch):
+    """20/12: sem META_IG_ID no ambiente (publicar_longo.yml), o vídeo na Página tem de sair mesmo assim."""
+    for k, v in {'META_PAGE_TOKEN': 'tk', 'META_PAGE_ID': 'P', 'META_APP_ID': 'APP'}.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv('META_IG_ID', raising=False)
+    f = tmp_path / 'v.mp4'
+    f.write_bytes(b'x' * 5)
+    h = Http([Resp({'id': 'S'}), Resp({'h': 'H'}), Resp({'id': 'VID'})])
+    assert meta.video_facebook(f, 'T', 'D', http=h, agendar_em=4070988000) == 'VID'
+    assert h.chamadas[0][1].endswith('/APP/uploads')
+    fim = h.chamadas[2]
+    assert fim[1].endswith('/P/videos') and fim[2]['data']['published'] == 'false'
+    assert fim[2]['data']['scheduled_publish_time'] == '4070988000'
+
+
+def test_publicar_longo_passa_os_secrets_da_pagina():
+    wf = (Path(__file__).resolve().parents[1] / '.github' / 'workflows' / 'publicar_longo.yml').read_text()
+    for k in ('META_PAGE_TOKEN', 'META_PAGE_ID', 'META_APP_ID', 'META_IG_ID'):
+        assert f'{k}: ${{{{ secrets.{k} }}}}' in wf

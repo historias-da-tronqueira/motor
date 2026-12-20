@@ -27,6 +27,7 @@ jobs:
       META_PAGE_TOKEN: ${{ secrets.META_PAGE_TOKEN }}      # o mesmo longo agendado na Página (11/12)
       META_PAGE_ID: ${{ secrets.META_PAGE_ID }}
       META_APP_ID: ${{ secrets.META_APP_ID }}
+      META_IG_ID: ${{ secrets.META_IG_ID }}            # o meta.py confere a conta inteira em outras chamadas
       WINDSOR_API_KEY: ${{ secrets.WINDSOR_API_KEY }}      # 13/12: Facebook pelo Windsor enquanto a Meta direta está travada
     steps:
       - uses: actions/checkout@v4
