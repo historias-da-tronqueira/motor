@@ -258,3 +258,20 @@ def test_corte_enviado_duas_vezes_mantem_as_duas_vagas_ocupadas():
     plano = shorts.planejar(lg, ocupados, AGORA, por_chave)
     novos = [(p['dia'], p['hora']) for p in plano if not p['enviado']]
     assert (date(2026, 11, 30), '12:00') not in novos                     # a vaga da cópia não recebe outro corte
+
+
+def test_video_omitido_pela_lista_do_canal_e_lido_pelo_id():
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from scripts import publicar_shorts as P
+    pedidos = []
+
+    def get(url, params, tk):
+        pedidos.append(params['id'])
+        return {'items': [{'id': i} for i in params['id'].split(',') if i != 'APAGADO']}
+    lista = [{'id': 'A'}]
+    tudo = P.completar_envios('tk', lista, {'A', 'K5cisdZTkR8', 'APAGADO'}, get=get)
+    assert [v['id'] for v in tudo] == ['A', 'K5cisdZTkR8'] and pedidos == ['APAGADO,K5cisdZTkR8']
+    assert P.completar_envios('tk', lista, {'A'}, get=get) == lista              # nada faltando: nenhuma consulta
+    assert P.ids_conhecidos(None) == set()

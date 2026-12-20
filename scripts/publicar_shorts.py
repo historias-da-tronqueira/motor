@@ -85,6 +85,34 @@ def envios_do_canal(tk):
     return vids
 
 
+def ids_conhecidos(banco) -> set:
+    """IDs de vídeos do canal já registrados no estado (videos_canal e shorts_chaves). Vazio se não houver banco."""
+    import sqlite3
+    if not banco or not Path(banco).exists():
+        return set()
+    try:
+        con = sqlite3.connect(banco)
+        return {r[0] for r in con.execute('SELECT video_id FROM videos_canal UNION SELECT video_id FROM shorts_chaves')}
+    except sqlite3.Error:
+        return set()
+
+
+def completar_envios(tk, vids, conhecidos, get=None) -> list:
+    """A lista de envios do canal (playlistItems) às vezes omite vídeo: em 20/12/2026 o Short público K5cisdZTkR8
+    (EP-0007 corte 1) sumiu dela, e o plano quis enviá-lo de novo. O que o estado conhece e a lista não trouxe é lido
+    direto pelo id; vídeo apagado simplesmente não volta."""
+    get = get or youtube.get
+    faltam = sorted(set(conhecidos) - {v['id'] for v in vids})
+    extras = []
+    for k in range(0, len(faltam), 50):
+        r = get(f'{youtube.API}/videos', {'part': 'snippet,status', 'id': ','.join(faltam[k:k + 50])}, tk)
+        extras += r.get('items', [])
+    if extras:
+        print(f"AVISO: a lista de envios omitiu {len(extras)} vídeo(s) do canal, lidos pelo id: "
+              + ', '.join(v['id'] for v in extras))
+    return vids + extras
+
+
 def dia_do_video(v) -> datetime:
     """Instante em que o Short estreia (agendado) ou estreou."""
     quando = v['status'].get('publishAt') or v['snippet']['publishedAt']
@@ -197,10 +225,11 @@ def main():
     a = argparse.ArgumentParser()
     a.add_argument('--simular', action='store_true')
     a.add_argument('--etiquetar', action='store_true')
+    a.add_argument('--banco', help='estado (só leitura): IDs conhecidos completam a lista de envios do canal')
     args = a.parse_args()
     agora = datetime.now(timezone.utc)
     tk = youtube.token_do_canal()
-    vids = envios_do_canal(tk)
+    vids = completar_envios(tk, envios_do_canal(tk), ids_conhecidos(args.banco))
     ocupados, por_chave, recusados = separar_envios(vids)
     cal = json.loads((RAIZ / 'docs' / 'calendario_lancamento.json').read_text(encoding='utf-8'))
     longos, meta_por_ep = [], {}
