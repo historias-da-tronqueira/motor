@@ -1,0 +1,38 @@
+name: Remover cópias repetidas de Shorts
+# 20/12/2026, pedido do Osvaldo: apaga cópias agendadas de Shorts já públicos. O script confere cada vídeo na hora
+# (privado, agendado, com original público de mesma chave ou título) e nunca toca no original.
+on:
+  workflow_dispatch:
+    inputs:
+      ids:
+        description: "IDs dos vídeos, separados por espaço"
+        required: true
+      simular:
+        description: "sim = só mostra o que faria"
+        default: "sim"
+permissions:
+  contents: read
+concurrency:
+  group: publicacao-youtube
+  cancel-in-progress: false
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  remover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - run: pip install -q requests
+      - name: Remover
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          IDS: ${{ inputs.ids }}
+          SIMULAR: ${{ inputs.simular }}
+        run: |
+          for i in $IDS; do case "$i" in *[!A-Za-z0-9_-]*|"") echo "id inválido: $i"; exit 1;; esac; done
+          extra=(); if [ "$SIMULAR" = "sim" ]; then extra=(--simular); fi
+          python3 scripts/remover_copias.py $IDS "${extra[@]}"
