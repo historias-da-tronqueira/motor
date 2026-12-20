@@ -11,7 +11,11 @@ centro da pintura. O resto é o mesmo código:
 
 Onde fica guardado: o proxy da sessão não deixa enviar arquivo binário para o release (só corpo JSON). Por isso os
 cortes novos vão para a branch órfã `cortes-extras` (pasta <EP>/), por git push. A agenda_manual tira de lá a URL
-temporária (download_url com token do GitHub). Quando o Actions voltar, os arquivos passam para o release.
+temporária (download_url com token do GitHub), e o publicador do YouTube lê de lá também (19/12/2026).
+
+19/12/2026: a sessão também não baixa o modelo do Whisper (huggingface.co fechado no proxy), e sem ele não há tempo
+de palavra para a legenda. O caminho passa a ser: o Claude da sessão escolhe os trechos (listar) e o workflow
+cortes_sessao.yml monta no Actions com essas escolhas e grava no release (--guardar release), sem API paga.
 
     cortes_extras_sessao.py listar --banco DB --episodio EP-0011 --pasta /tmp/cx/EP-0011
     cortes_extras_sessao.py montar --banco DB --episodio EP-0011 --pasta /tmp/cx/EP-0011 --escolhas escolhas.json [--sem-enviar]
@@ -106,7 +110,7 @@ def listar(con, rot, tl, existentes):
               f"[{b['funcao']}] {b['narracao']}")
 
 
-def montar_escolhas(con, guarda, ep, pasta, rot, tl, existentes, escolhas, enviar=True):
+def montar_escolhas(con, guarda, ep, pasta, rot, tl, existentes, escolhas, enviar=True, onde='ramo'):
     boas, ruins = validar_escolhas(escolhas, existentes, rot, tl)
     for r in ruins:
         print('RECUSADO', r.get('bloco_inicial'), r.get('bloco_final'), r['erros'])
@@ -134,7 +138,10 @@ def montar_escolhas(con, guarda, ep, pasta, rot, tl, existentes, escolhas, envia
     # só o envio mexe no cortes.json: a prévia não pode virar "existente" na próxima rodada
     arq = pasta / 'cortes' / ('cortes.json' if enviar else 'cortes.previa.json')
     arq.write_text(json.dumps(existentes + feitos, ensure_ascii=False, indent=1), encoding='utf-8')
-    if enviar:
+    if enviar and onde == 'release':
+        guarda.guardar(pasta, [f"cortes/{f['arquivo']}" for f in feitos if f['ok']] + ['cortes/cortes.json'])
+        print(f"guardado no release midia-{ep}: {', '.join(f['arquivo'] for f in feitos if f['ok'])}")
+    elif enviar:
         guardar_no_ramo(ep, [pasta / 'cortes' / f['arquivo'] for f in feitos if f['ok']] + [arq])
     return feitos
 
@@ -179,6 +186,8 @@ def main():
     a.add_argument('--pasta', required=True)
     a.add_argument('--escolhas')
     a.add_argument('--sem-enviar', action='store_true')
+    a.add_argument('--guardar', choices=['ramo', 'release'], default='ramo',
+                   help='release: no Actions, que envia binário; ramo: na sessão (branch cortes-extras)')
     args = a.parse_args()
     pasta = Path(args.pasta)
     con, guarda, rot, tl, existentes = _preparar(args.banco, args.episodio, pasta)
@@ -186,9 +195,12 @@ def main():
         listar(con, rot, tl, existentes)
         return
     escolhas = json.loads(Path(args.escolhas).read_text(encoding='utf-8'))
-    feitos = montar_escolhas(con, guarda, args.episodio, pasta, rot, tl, existentes, escolhas, not args.sem_enviar)
+    feitos = montar_escolhas(con, guarda, args.episodio, pasta, rot, tl, existentes, escolhas, not args.sem_enviar,
+                             args.guardar)
     print(json.dumps([{k: f.get(k) for k in ('arquivo', 'ok', 'titulo', 'blocos', 'erros')} for f in feitos],
                      ensure_ascii=False, indent=1))
+    if len(feitos) < len(escolhas) or not all(f['ok'] for f in feitos):
+        sys.exit(1)       # escolha recusada ou corte reprovado: a execução fica vermelha para alguém olhar
 
 
 if __name__ == '__main__':
