@@ -81,22 +81,37 @@ def reel_facebook(arquivo, descricao: str, cfg: dict | None = None, http=None) -
     return vid
 
 
+PARTE_MAX = 25 * 1024 * 1024   # teto por pedido na transferência em partes (o envio inteiro de 112 MB deu 413)
+
+
 def video_facebook(arquivo, titulo: str, descricao: str, cfg: dict | None = None, http=None,
                    agendar_em: int | None = None) -> str:
     """Vídeo na Página. agendar_em (epoch UTC, de 10 min a 29 dias à frente) deixa o post agendado em vez de público.
 
-    Envio simples (campo `source` em graph-video, até 1 GB), com o token de Página. 21/12/2026: o envio retomável
-    (`/{app}/uploads` + `fbuploader_video_file_chunk`) foi recusado pela Página com o erro 1363019 ("problem uploading
-    your video file"): a sessão retomável pede token de usuário, e o motor só tem o token de Página."""
+    Envio em partes da Video API da Página (upload_phase start, transfer, finish), com o token de Página.
+    21/12/2026: o envio retomável do app (`/{app}/uploads`) foi recusado com 1363019 (pede token de usuário) e o
+    envio inteiro pelo campo `source` deu HTTP 413 com o longo de 112 MB."""
     cfg, http = cfg or _cfg_pagina(), _http(http)
+    tk, url = cfg['META_PAGE_TOKEN'], f"{GRAPH_VIDEO}/{cfg['META_PAGE_ID']}/videos"
     arquivo = Path(arquivo)
+    tamanho = arquivo.stat().st_size
+    ini = _json(http.post(url, timeout=60, data={'access_token': tk, 'upload_phase': 'start',
+                                                  'file_size': str(tamanho)}))
+    sessao, video = ini['upload_session_id'], ini['video_id']
+    comeco, fim = int(ini['start_offset']), int(ini['end_offset'])
     with open(arquivo, 'rb') as f:
-        r = _json(http.post(f"{GRAPH_VIDEO}/{cfg['META_PAGE_ID']}/videos", timeout=1800,
-                            data={'access_token': cfg['META_PAGE_TOKEN'], 'title': titulo, 'description': descricao,
-                                  **({'published': 'false', 'scheduled_publish_time': str(int(agendar_em))}
-                                     if agendar_em else {})},
-                            files={'source': (arquivo.name, f, 'video/mp4')}))
-    return r['id']
+        while comeco < fim:
+            f.seek(comeco)
+            parte = f.read(min(fim - comeco, PARTE_MAX))
+            r = _json(http.post(url, timeout=600, data={'access_token': tk, 'upload_phase': 'transfer',
+                                                         'upload_session_id': sessao, 'start_offset': str(comeco)},
+                                files={'video_file_chunk': (arquivo.name, parte, 'application/octet-stream')}))
+            comeco, fim = int(r['start_offset']), int(r['end_offset'])
+    _json(http.post(url, timeout=120, data={'access_token': tk, 'upload_phase': 'finish', 'upload_session_id': sessao,
+                                             'title': titulo, 'description': descricao,
+                                             **({'published': 'false', 'scheduled_publish_time': str(int(agendar_em))}
+                                                if agendar_em else {})}))
+    return str(video)
 
 
 def preparar_reel_instagram(arquivo, legenda: str, cfg: dict | None = None, http=None, espera=time.sleep,
