@@ -83,7 +83,7 @@ def carregar_agenda(caminhos: list) -> list:
     """Junta as filas, sem repetir corte (episódio + número). Do plano automático entram só os Shorts já enviados ao
     YouTube, com vaga: é o que vai ao ar no canal. Item de reposição conta à parte do corte original. Arquivo que
     falta ou vem quebrado é ignorado."""
-    vistos, saida = set(), []
+    vistos, vagas, saida = set(), set(), []
     for c in caminhos:
         try:
             itens = json.loads(Path(c).read_text(encoding='utf-8'))
@@ -99,8 +99,15 @@ def carregar_agenda(caminhos: list) -> list:
             k = (i.get('episodio'), int(i.get('n') or 0), bool(i.get('reposicao')))
             if k in vistos:
                 continue
+            vaga = (str(i['dia'])[:10], str(i['hora'])[:5])
+            if vaga in vagas:
+                # Uma peça por vaga (2 por dia, regra do canal): o plano do YouTube vem primeiro e ganha a vaga; a
+                # agenda manual só preenche vaga vazia. O corte que perde a vaga fica de reserva para outro dia.
+                print(f"vaga {vaga[0]} {vaga[1]} já ocupada: {i.get('episodio')} corte {i.get('n')} fica de reserva")
+                continue
             vistos.add(k)
-            saida.append({**i, 'dia': str(i['dia'])[:10], 'hora': str(i['hora'])[:5]})
+            vagas.add(vaga)
+            saida.append({**i, 'dia': vaga[0], 'hora': vaga[1]})
     return sorted(saida, key=lambda i: (i['dia'], i['hora']))
 
 
@@ -239,10 +246,12 @@ def _story(con, it: dict, st, cfg: dict, http, envio, baixar, pasta: Path, confe
 
 
 def publicar(con, agenda: list, agora: datetime, cfg: dict, http=None, envio=meta, conferir=False,
-             hashtags=hashtags_do_longo, baixar=baixar_corte, registro=None, ler_conta=True,
+             hashtags=hashtags_do_longo, baixar=baixar_corte, registro=None, ler_conta=True, reserva=None,
              stories=True) -> list:
     """[(episodio, item, status)] do que foi feito (ou seria feito, com conferir=True).
 
+    reserva: segunda via (Windsor) usada só quando a primeira falha num post. Antes de usá-la, a conta é lida de novo,
+    para não repetir um post que a primeira via chegou a publicar apesar do erro.
     stories: cada Reel que este publicador põe no Instagram é repetido nos stories logo depois (pedido do titular
     em 15/12). Só vale para o envio direto pela Meta, que sabe fazer story."""
     http = meta._http(http)
@@ -283,25 +292,46 @@ def publicar(con, agenda: list, agora: datetime, cfg: dict, http=None, envio=met
                 stories_pendentes.append((it, None))
             continue
         _registrar(con, ep, chave, q, 'enviando')          # intenção gravada antes da chamada externa
+        texto = None
         try:
             if ep not in tags:
                 tags[ep] = hashtags(ep)
             texto = legenda(it, tags[ep])
-            arq = url_do_corte(it) if getattr(envio, 'usa_url', False) else baixar(it, pasta)
-            fn = envio.reel_instagram if rede == 'ig' else envio.reel_facebook
-            ident = fn(arq, texto, cfg, http)
+            ident = _enviar(envio, rede, it, texto, cfg, http, baixar, pasta)
             _registrar(con, ep, chave, q, 'ok', id_externo=str(ident))
             publicados.setdefault(rede, []).append(_norm(texto))
             feitos.append((ep, chave, f'ok {ident}'))
             if stories and rede == 'ig':
                 stories_pendentes.append((it, _estado(con, ep, f"ig_story_{it['n']}")))
         except Exception as e:   # noqa: BLE001  uma rede com erro não segura a outra
-            _registrar(con, ep, chave, q, 'erro', erro=f'{type(e).__name__}: {e}'[:1000])
-            feitos.append((ep, chave, f'erro: {e}'))
+            erro = f'{type(e).__name__}: {e}'
+            if reserva is not None and texto is not None:
+                try:
+                    if ler_conta and ja_saiu(ja_publicados(cfg, http), rede, it):
+                        _registrar(con, ep, chave, q, 'ok', id_externo='publicado apesar do erro (conferido na conta)')
+                        feitos.append((ep, chave, 'ok (conferido na conta)'))
+                        continue
+                    ident = _enviar(reserva, rede, it, texto, cfg, http, baixar, pasta)
+                    _registrar(con, ep, chave, q, 'ok', id_externo=f'{ident} (reserva)')
+                    publicados.setdefault(rede, []).append(_norm(texto))
+                    feitos.append((ep, chave, f'ok {ident} (reserva)'))
+                    if stories and rede == 'ig':
+                        stories_pendentes.append((it, _estado(con, ep, f"ig_story_{it['n']}")))
+                    continue
+                except Exception as e2:   # noqa: BLE001
+                    erro += f' | reserva: {type(e2).__name__}: {e2}'
+            _registrar(con, ep, chave, q, 'erro', erro=erro[:1000])
+            feitos.append((ep, chave, f'erro: {erro}'))
     # os stories vêm depois de todos os Reels, para um story lento ou com erro nunca atrasar um Reel
     for it, st in stories_pendentes:
         feitos.append(_story(con, it, st, cfg, http, envio, baixar, pasta, conferir))
     return feitos
+
+
+def _enviar(via, rede, it, texto, cfg, http, baixar, pasta):
+    arq = url_do_corte(it) if getattr(via, 'usa_url', False) else baixar(it, pasta)
+    fn = via.reel_instagram if rede == 'ig' else via.reel_facebook
+    return fn(arq, texto, cfg, http)
 
 
 def anotar(registro: Path, agora: datetime, feitos: list, via: str = 'Meta direto') -> None:
@@ -359,8 +389,12 @@ def main():
     preparar(con)
     agenda = carregar_agenda(args.agenda)
     print(f'{len(agenda)} cortes na fila (plano do YouTube + agenda manual)')
+    reserva = None
+    if envio is meta and os.environ.get('WINDSOR_API_KEY'):
+        from tronqueira import windsor
+        reserva = windsor.Envio()          # só entra se a Meta recusar um post
     feitos = publicar(con, agenda, agora, cfg, http, envio=envio, conferir=args.conferir, registro=args.registro,
-                      ler_conta=ler_conta, stories=not args.sem_stories)
+                      ler_conta=ler_conta, reserva=reserva, stories=not args.sem_stories)
     for f in feitos:
         print(*f)
     if not feitos:

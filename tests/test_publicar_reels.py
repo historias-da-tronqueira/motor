@@ -192,8 +192,8 @@ def test_fila_junta_plano_do_youtube_e_agenda_manual_sem_repetir(tmp_path):
     fila = pr.carregar_agenda([plano, tmp_path / 'nao_existe.json', manual])
     assert [(i['episodio'], i['n'], i['dia'], i['hora']) for i in fila] == [
         ('EP-0009', 1, '2026-12-09', '18:00'),          # o plano do YouTube ganha da agenda manual
-        ('EP-0011', 4, '2026-12-09', '18:00'),
         ('EP-0013', 1, '2026-12-20', '12:00')]           # o que ainda não foi ao YouTube não entra
+    # EP-0011 corte 4 caiu na mesma vaga (09/12 18:00) que o plano já ocupa: fica de reserva, sem 2 Reels na vaga
 
 
 def test_reposicao_nao_some_atras_do_corte_original(tmp_path):
@@ -282,6 +282,49 @@ def test_longo_no_facebook_pelo_windsor_agenda_com_horario_utc(monkeypatch):
 
     vid = windsor.Envio(chave='k', http=H()).video_facebook('https://v', 'T', 'D', agendar_em=4070988000)
     assert vid == '555' and chamadas[0]['params']['scheduled_publish_time'] == '2099-01-01T22:00:00Z'
+
+
+def test_agenda_manual_so_preenche_vaga_vazia_e_nunca_passa_de_dois_por_dia(tmp_path):
+    import json
+    plano = tmp_path / 'agenda_shorts.json'
+    plano.write_text(json.dumps([
+        {**ITEM, 'dia': '2026-12-25', 'hora': '12:00', 'episodio': 'EP-0030', 'n': 1, 'enviado': True}]),
+        encoding='utf-8')
+    manual = tmp_path / 'manual.json'
+    manual.write_text(json.dumps([
+        {**ITEM, 'dia': '2026-12-25', 'hora': '12:00', 'episodio': 'EP-0016', 'n': 2},
+        {**ITEM, 'dia': '2026-12-25', 'hora': '18:00', 'episodio': 'EP-0015', 'n': 1}]), encoding='utf-8')
+    fila = pr.carregar_agenda([plano, manual])
+    assert [(i['episodio'], i['hora']) for i in fila] == [('EP-0030', '12:00'), ('EP-0015', '18:00')]
+
+
+def test_reserva_publica_quando_a_meta_recusa():
+    con, envio, reserva = _con(), Envio(falha_em='ig'), Envio()
+    feitos = pr.publicar(con, [ITEM], AS_18H10, CFG, Http(), envio=envio, reserva=reserva,
+                         hashtags=lambda ep: ['#A'], baixar=lambda it, p: p / 'c.mp4')
+    assert [st for _, _, st in feitos] == ['ok IG-1 (reserva)', 'ok FB-1']
+    assert [r for r, _ in reserva.chamadas] == ['ig']
+
+
+def test_reserva_nao_repete_post_que_a_meta_publicou_apesar_do_erro():
+    texto = pr.legenda(ITEM, ['#A'])
+
+    class HttpQuePublicou(Http):
+        def get(self, url, **kw):
+            if url.endswith('/IG/media') and len(self.gets) >= 3:
+                self.ig = [texto]
+            return super().get(url, **kw)
+
+    con, envio, reserva = _con(), Envio(falha_em='ig'), Envio()
+    feitos = pr.publicar(con, [ITEM], AS_18H10, CFG, HttpQuePublicou(), envio=envio, reserva=reserva,
+                         hashtags=lambda ep: ['#A'], baixar=lambda it, p: p / 'c.mp4')
+    assert feitos[0][2] == 'ok (conferido na conta)' and reserva.chamadas == []
+
+
+def test_sem_reserva_o_erro_fica_registrado():
+    con, envio = _con(), Envio(falha_em='ig')
+    feitos = _rodar(con, Http(), envio)
+    assert feitos[0][2].startswith('erro: RuntimeError: caiu')
 
 
 # --- stories: cada Reel novo no Instagram é repetido nos stories (pedido do titular, 15/12) ---
