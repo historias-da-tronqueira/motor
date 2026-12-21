@@ -15,7 +15,7 @@ from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ))
-from tronqueira import aprendizado, meta  # noqa: E402
+from tronqueira import aprendizado, meta, windsor  # noqa: E402
 
 BRT = timezone(timedelta(hours=-3))
 IG_METRICAS = {'views': 'views', 'reach': 'alcance', 'shares': 'compartilhamentos', 'saved': 'salvamentos',
@@ -105,7 +105,34 @@ def facebook(cfg: dict, http, desde: datetime, erros: list) -> list:
     return fora
 
 
-def coletar(con, cfg: dict, http, agora: datetime, dias: int = 30, dia: str = '') -> dict:
+def pelo_windsor(rede: str, chave: str, http, dias: int) -> list:
+    """Reserva de leitura: o token de publicação da Meta não tem as permissões de métricas (visto em 21/12/2026)."""
+    if rede == 'instagram':
+        campos = {'media_id': 'post_id', 'timestamp': 'publicado_em', 'media_caption': 'texto', 'media_views': 'views',
+                  'media_reach': 'alcance', 'media_like_count': 'curtidas', 'media_comments_count': 'comentarios',
+                  'media_shares': 'compartilhamentos', 'media_saved': 'salvamentos',
+                  'media_reel_avg_watch_time': 'tempo_medio_s'}
+        conector, conta = 'instagram', windsor.CONTA_IG
+    else:
+        campos = {'post_id': 'post_id', 'post_created_time': 'publicado_em', 'post_message': 'texto',
+                  'post_impressions': 'impressoes', 'post_reactions_total': 'curtidas'}
+        conector, conta = 'facebook_organic', windsor.CONTA_FB
+    fora = []
+    for l in windsor.ler(conector, conta, list(campos), dias, chave, http):
+        r = {destino: l.get(origem) for origem, destino in campos.items()}
+        if not r['post_id']:
+            continue
+        r['texto'] = (r['texto'] or '')[:200]
+        if r.get('tempo_medio_s') is not None:
+            r['tempo_medio_s'] = round(r['tempo_medio_s'] / 1000, 2)
+        # o longo na Página traz os capítulos na descrição; o Reel, não
+        r['formato'] = 'longo' if 'Capítulos' in (l.get('post_message') or '') else 'reel'
+        fora.append(_sem_vazio({'plataforma': rede, **r}))
+    return fora
+
+
+def coletar(con, cfg: dict, http, agora: datetime, dias: int = 30, dia: str = '',
+            chave_windsor: str = '') -> dict:
     desde, erros, rel = agora - timedelta(days=dias), [], {}
     registros = []
     for nome, f in (('instagram', instagram), ('facebook', facebook)):
@@ -114,12 +141,19 @@ def coletar(con, cfg: dict, http, agora: datetime, dias: int = 30, dia: str = ''
         except meta.ErroMeta as e:          # uma rede recusada não derruba a outra
             erros.append(f'{nome}: {str(e)[:200]}')
             r = []
-        # sem nenhuma medida, o registro só apagaria uma fotografia melhor do mesmo dia
-        r = [x for x in r if any(x.get(c) is not None for c in aprendizado.CAMPOS_REDES)]
-        rel[nome] = {'posts': len(r), 'com_views': sum('views' in x for x in r)}
+        # só curtidas não medem alcance, e a fotografia incompleta apagaria uma melhor do mesmo dia
+        medidos = lambda itens: [x for x in itens if x.get('views') is not None or x.get('impressoes') is not None]
+        r, via = medidos(r), 'meta'
+        if not r and chave_windsor:
+            try:
+                r, via = medidos(pelo_windsor(nome, chave_windsor, http, dias)), 'windsor'
+            except windsor.ErroWindsor as e:
+                erros.append(f'{nome} pelo Windsor: {str(e)[:200]}')
+        rel[nome] = {'posts': len(r), 'via': via if r else 'nenhuma'}
         registros += r
     aprendizado.importar(con, registros, dia or agora.astimezone(BRT).date().isoformat())
-    return {**rel, 'recusas': sorted(set(erros))[:8]}
+    # um motivo por métrica: a mensagem da Meta traz um id de rastreio diferente em cada chamada
+    return {**rel, 'recusas': sorted({e.split(', \'fbtrace_id')[0] for e in erros})[:8]}
 
 
 def main():
@@ -132,7 +166,8 @@ def main():
     if not all(cfg.values()):
         print('coleta da Meta sem credenciais: nada lido')
         return 1
-    rel = coletar(sqlite3.connect(args.banco), cfg, meta._http(None), datetime.now(timezone.utc), args.dias, args.dia)
+    rel = coletar(sqlite3.connect(args.banco), cfg, meta._http(None), datetime.now(timezone.utc), args.dias, args.dia,
+                  os.environ.get('WINDSOR_API_KEY', ''))
     texto = str(rel)
     print(texto.replace(cfg['META_PAGE_TOKEN'], '***'))
     return 0 if rel['instagram']['posts'] or rel['facebook']['posts'] else 1

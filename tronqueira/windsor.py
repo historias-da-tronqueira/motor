@@ -58,6 +58,21 @@ def acoes_disponiveis(conector: str, chave: str | None = None, http=None) -> lis
     return [i.get('id') if isinstance(i, dict) else i for i in itens]
 
 
+def ler(conector: str, conta: str, campos: list, dias: int, chave: str | None = None, http=None) -> list:
+    """Linhas de dados de um conector nos últimos `dias` dias, com hoje. Só leitura."""
+    import requests
+    http = http or requests
+    chave = chave or os.environ.get('WINDSOR_API_KEY', '')
+    if not chave:
+        raise ErroWindsor('sem WINDSOR_API_KEY')
+    r = http.get(f'{BASE}/{conector}', timeout=180, params={
+        'api_key': chave, 'date_preset': f'last_{dias}dT', 'fields': ','.join(campos), 'select_accounts': conta})
+    if r.status_code >= 400:
+        raise ErroWindsor(f'{conector}: HTTP {r.status_code}: {_mascarar(getattr(r, "text", ""), chave)[:300]}')
+    dados = r.json()
+    return dados if isinstance(dados, list) else dados.get('data') or []
+
+
 def identificador(resposta) -> str:
     """O id do post na resposta, venha como campo (id, media_id, video_id, post_id) ou só no texto."""
     if isinstance(resposta, dict):
