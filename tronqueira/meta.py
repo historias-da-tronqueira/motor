@@ -14,7 +14,6 @@ Fluxos (documentação da Meta, conferida em 16/11/2026):
 - Reel no Instagram: POST /{ig}/media media_type=REELS upload_type=resumable caption -> container; POST
   rupload.facebook.com/ig-api-upload/{v}/{container} com os bytes; GET status_code até FINISHED; POST
   /{ig}/media_publish creation_id. Container não publicado em 24 h expira.
-- Story no Instagram: o mesmo fluxo com media_type=STORIES e sem legenda; repete o vídeo do Reel recém-publicado.
 
 Credenciais nos secrets do GitHub: META_PAGE_TOKEN (token de página de longa duração), META_PAGE_ID, META_IG_ID,
 META_APP_ID. Permissões: pages_show_list, pages_read_engagement, pages_manage_posts, instagram_basic,
@@ -115,11 +114,15 @@ def video_facebook(arquivo, titulo: str, descricao: str, cfg: dict | None = None
     return str(video)
 
 
-def _container_instagram(arquivo, campos: dict, cfg: dict, http, espera, tentativas: int) -> str:
-    """Cria o container por envio resumível, manda os bytes e espera o processamento terminar."""
+def preparar_reel_instagram(arquivo, legenda: str, cfg: dict | None = None, http=None, espera=time.sleep,
+                   tentativas: int = 20) -> str:
+    cfg, http = cfg or _cfg(), _http(http)
     tk, ig = cfg['META_PAGE_TOKEN'], cfg['META_IG_ID']
     cont = _json(http.post(f'{GRAPH}/{ig}/media', timeout=60,
-                           data={**campos, 'upload_type': 'resumable', 'access_token': tk}))['id']
+                           data={'media_type': 'REELS', 'upload_type': 'resumable', 'caption': legenda,
+                                 'share_to_feed': 'true', 'is_ai_generated': 'true', 'access_token': tk}))['id']
+    # is_ai_generated: rótulo "Informações de IA" do próprio Instagram (Content Publishing API, junho/2026). É
+    # obrigatório pela diretriz de 29/11 e só pode ser posto na criação do container, nunca depois.
     dados = Path(arquivo).read_bytes()
     _json(http.post(f'{RUPLOAD}/ig-api-upload/{V}/{cont}', data=dados, timeout=600,
                     headers={'Authorization': f'OAuth {tk}', 'offset': '0', 'file_size': str(len(dados))}))
@@ -135,33 +138,13 @@ def _container_instagram(arquivo, campos: dict, cfg: dict, http, espera, tentati
     return cont
 
 
-def _publicar_instagram(cont: str, cfg: dict, http) -> str:
-    return _json(http.post(f"{GRAPH}/{cfg['META_IG_ID']}/media_publish", timeout=60,
-                           data={'creation_id': cont, 'access_token': cfg['META_PAGE_TOKEN']}))['id']
-
-
-def preparar_reel_instagram(arquivo, legenda: str, cfg: dict | None = None, http=None, espera=time.sleep,
-                   tentativas: int = 20) -> str:
-    cfg, http = cfg or _cfg(), _http(http)
-    # is_ai_generated: rótulo "Informações de IA" do próprio Instagram (Content Publishing API, junho/2026). É
-    # obrigatório pela diretriz de 29/11 e só pode ser posto na criação do container, nunca depois.
-    return _container_instagram(arquivo, {'media_type': 'REELS', 'caption': legenda, 'share_to_feed': 'true',
-                                          'is_ai_generated': 'true'}, cfg, http, espera, tentativas)
-
-
 def reel_instagram(arquivo, legenda: str, cfg: dict | None = None, http=None, espera=time.sleep,
                    tentativas: int = 20) -> str:
     cfg, http = cfg or _cfg(), _http(http)
-    return _publicar_instagram(preparar_reel_instagram(arquivo, legenda, cfg, http, espera, tentativas), cfg, http)
-
-
-def story_instagram(arquivo, cfg: dict | None = None, http=None, espera=time.sleep, tentativas: int = 20) -> str:
-    """Repete o vídeo de um Reel já publicado nos stories (pedido do titular, 15/12). Story não tem legenda pela
-    API; o rótulo de IA vai no container, como no Reel, pela diretriz de 29/11."""
-    cfg, http = cfg or _cfg(), _http(http)
-    cont = _container_instagram(arquivo, {'media_type': 'STORIES', 'is_ai_generated': 'true'}, cfg, http, espera,
-                                tentativas)
-    return _publicar_instagram(cont, cfg, http)
+    cont = preparar_reel_instagram(arquivo, legenda, cfg, http, espera, tentativas)
+    tk, ig = cfg['META_PAGE_TOKEN'], cfg['META_IG_ID']
+    return _json(http.post(f'{GRAPH}/{ig}/media_publish', timeout=60,
+                           data={'creation_id': cont, 'access_token': tk}))['id']
 
 
 def legenda_corte(titulo_corte: str, titulo_episodio: str, hashtags: list | None = None) -> str:

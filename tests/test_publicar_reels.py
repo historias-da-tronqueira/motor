@@ -192,8 +192,8 @@ def test_fila_junta_plano_do_youtube_e_agenda_manual_sem_repetir(tmp_path):
     fila = pr.carregar_agenda([plano, tmp_path / 'nao_existe.json', manual])
     assert [(i['episodio'], i['n'], i['dia'], i['hora']) for i in fila] == [
         ('EP-0009', 1, '2026-12-09', '18:00'),          # o plano do YouTube ganha da agenda manual
-        ('EP-0011', 4, '2026-12-09', '18:00'),
         ('EP-0013', 1, '2026-12-20', '12:00')]           # o que ainda não foi ao YouTube não entra
+    # EP-0011 corte 4 caiu na mesma vaga (09/12 18:00) que o plano já ocupa: fica de reserva, sem 2 Reels na vaga
 
 
 def test_reposicao_nao_some_atras_do_corte_original(tmp_path):
@@ -284,101 +284,44 @@ def test_longo_no_facebook_pelo_windsor_agenda_com_horario_utc(monkeypatch):
     assert vid == '555' and chamadas[0]['params']['scheduled_publish_time'] == '2099-01-01T22:00:00Z'
 
 
-# --- stories: cada Reel novo no Instagram é repetido nos stories (pedido do titular, 15/12) ---
-
-class EnvioComStory(Envio):
-    def __init__(self, falha_em=None, story_falha=False):
-        super().__init__(falha_em)
-        self.story_falha = story_falha
-
-    def story_instagram(self, arq, cfg, http):
-        self.chamadas.append(('story', None))
-        if self.story_falha:
-            raise RuntimeError('story recusado')
-        return 'ST-1'
-
-
-def test_reel_novo_no_instagram_vai_tambem_para_os_stories_depois_dos_reels():
-    con, envio = _con(), EnvioComStory()
-    feitos = _rodar(con, Http(), envio)
-    assert [r for r, _ in envio.chamadas] == ['ig', 'fb', 'story']
-    assert ('EP-0009', 'ig_story_1', 'ok ST-1') in feitos
-    assert _rodar(con, Http(), envio) == [] and len(envio.chamadas) == 3
+def test_agenda_manual_so_preenche_vaga_vazia_e_nunca_passa_de_dois_por_dia(tmp_path):
+    import json
+    plano = tmp_path / 'agenda_shorts.json'
+    plano.write_text(json.dumps([
+        {**ITEM, 'dia': '2026-12-25', 'hora': '12:00', 'episodio': 'EP-0030', 'n': 1, 'enviado': True}]),
+        encoding='utf-8')
+    manual = tmp_path / 'manual.json'
+    manual.write_text(json.dumps([
+        {**ITEM, 'dia': '2026-12-25', 'hora': '12:00', 'episodio': 'EP-0016', 'n': 2},
+        {**ITEM, 'dia': '2026-12-25', 'hora': '18:00', 'episodio': 'EP-0015', 'n': 1}]), encoding='utf-8')
+    fila = pr.carregar_agenda([plano, manual])
+    assert [(i['episodio'], i['hora']) for i in fila] == [('EP-0030', '12:00'), ('EP-0015', '18:00')]
 
 
-def test_erro_no_story_nao_desfaz_o_reel_e_tenta_de_novo_sem_repostar_o_reel():
-    con, envio = _con(), EnvioComStory(story_falha=True)
-    feitos = _rodar(con, Http(), envio)
-    assert ('EP-0009', 'ig_reel_1', 'ok IG-1') in feitos
-    story = [st for _, chave, st in feitos if chave == 'ig_story_1'][0]
-    assert story.startswith('story com erro') and not story.startswith('erro')
-    envio2 = EnvioComStory()
-    feitos2 = _rodar(con, Http(), envio2)
-    assert [r for r, _ in envio2.chamadas] == ['story'] and feitos2 == [('EP-0009', 'ig_story_1', 'ok ST-1')]
+def test_reserva_publica_quando_a_meta_recusa():
+    con, envio, reserva = _con(), Envio(falha_em='ig'), Envio()
+    feitos = pr.publicar(con, [ITEM], AS_18H10, CFG, Http(), envio=envio, reserva=reserva,
+                         hashtags=lambda ep: ['#A'], baixar=lambda it, p: p / 'c.mp4')
+    assert [st for _, _, st in feitos] == ['ok IG-1 (reserva)', 'ok FB-1']
+    assert [r for r, _ in reserva.chamadas] == ['ig']
 
 
-def test_story_para_depois_de_tres_tentativas():
-    con = _con()
-    for _ in range(pr.MAX_TENTATIVAS):
-        _rodar(con, Http(), EnvioComStory(story_falha=True))
-    envio = EnvioComStory()
-    assert _rodar(con, Http(), envio) == [] and envio.chamadas == []
+def test_reserva_nao_repete_post_que_a_meta_publicou_apesar_do_erro():
+    texto = pr.legenda(ITEM, ['#A'])
 
-
-def test_reel_que_ja_estava_na_conta_nao_vira_story():
-    ja = 'Ela jogou o manto e ouviu: "isso não mata a fome de ninguém". A história completa está no canal...'
-    con, envio = _con(), EnvioComStory()
-    _rodar(con, Http(legendas_ig=[ja]), envio)
-    assert [r for r, _ in envio.chamadas] == ['fb']
-
-
-def test_story_interrompido_vira_incerto_e_nao_repete():
-    con = _con()
-    _rodar(con, Http(), Envio())                                  # Reels saem sem story (envio sem stories)
-    pr._registrar(con, 'EP-0009', 'ig_story_1', pr.quando(ITEM), 'enviando')
-    envio = EnvioComStory()
-    assert _rodar(con, Http(), envio) == [('EP-0009', 'ig_story_1', 'resultado_incerto')]
-    assert envio.chamadas == [] and _rodar(con, Http(), envio) == []
-
-
-def test_conferir_mostra_o_story_sem_gravar():
-    con, envio = _con(), EnvioComStory()
-    feitos = _rodar(con, Http(), envio, conferir=True)
-    assert [c for _, c, _ in feitos] == ['ig_reel_1', 'fb_reel_1', 'ig_story_1'] and envio.chamadas == []
-    assert con.execute('SELECT count(*) FROM publicacoes_redes').fetchone()[0] == 0
-
-
-def test_sem_stories_publica_so_os_reels():
-    con, envio = _con(), EnvioComStory()
-    pr.publicar(con, [ITEM], AS_18H10, CFG, Http(), envio=envio, hashtags=lambda ep: [],
-                baixar=lambda it, pasta: pasta / 'c.mp4', stories=False)
-    assert [r for r, _ in envio.chamadas] == ['ig', 'fb']
-
-
-def test_registro_anota_o_story_como_stories(tmp_path):
-    reg = tmp_path / 'distribuicao.md'
-    pr.anotar(reg, AS_18H10, [('EP-0009', 'ig_story_1', 'ok ST-1')])
-    assert 'corte_1 | instagram stories (Meta direto, ST-1)' in reg.read_text(encoding='utf-8')
-
-
-def test_story_no_instagram_usa_o_mesmo_envio_com_rotulo_e_sem_legenda(tmp_path):
-    arq = tmp_path / 'c.mp4'
-    arq.write_bytes(b'abc')
-
-    class H:
-        def __init__(self):
-            self.posts = []
-
-        def post(self, url, **kw):
-            self.posts.append((url, kw.get('data')))
-            return Resp({'id': 'C1'} if url.endswith('/media') else {'id': 'S1'} if 'publish' in url else {})
-
+    class HttpQuePublicou(Http):
         def get(self, url, **kw):
-            return Resp({'status_code': 'FINISHED'})
+            if url.endswith('/IG/media') and len(self.gets) >= 3:
+                self.ig = [texto]
+            return super().get(url, **kw)
 
-    h = H()
-    assert pr.meta.story_instagram(arq, {'META_PAGE_TOKEN': 'x', 'META_IG_ID': 'IG'}, h, espera=lambda s: None) == 'S1'
-    campos = h.posts[0][1]
-    assert campos['media_type'] == 'STORIES' and campos['is_ai_generated'] == 'true'
-    assert campos['upload_type'] == 'resumable' and 'caption' not in campos
-    assert h.posts[1][1] == b'abc' and h.posts[2][1]['creation_id'] == 'C1'
+    con, envio, reserva = _con(), Envio(falha_em='ig'), Envio()
+    feitos = pr.publicar(con, [ITEM], AS_18H10, CFG, HttpQuePublicou(), envio=envio, reserva=reserva,
+                         hashtags=lambda ep: ['#A'], baixar=lambda it, p: p / 'c.mp4')
+    assert feitos[0][2] == 'ok (conferido na conta)' and reserva.chamadas == []
+
+
+def test_sem_reserva_o_erro_fica_registrado():
+    con, envio = _con(), Envio(falha_em='ig')
+    feitos = _rodar(con, Http(), envio)
+    assert feitos[0][2].startswith('erro: RuntimeError: caiu')

@@ -57,13 +57,18 @@ jobs:
         id: pub
         run: |
           ATIVO=$(python3 -c "import json;print('sim' if json.load(open('data/publicador_reels.json')).get('ativo') else '')" 2>/dev/null || true)
+          # agenda_manual = false: a agenda de reposição fica com a rotina antiga enquanto ela não for pausada (sem dois
+          # publicadores no mesmo corte); sem o campo, a agenda manual entra como antes.
+          MANUAL=$(python3 -c "import json;print('' if json.load(open('data/publicador_reels.json')).get('agenda_manual') is False else 'sim')" 2>/dev/null || echo sim)
+          AGENDAS="agenda_shorts.json"
+          [ "$MANUAL" = "sim" ] && AGENDAS="$AGENDAS data/agenda_shorts_manual.json"
           if { [ "$HOMOLOGADA" = "sim" ] || [ "$ATIVO" = "sim" ]; } && [ "$MODO" != "conferir" ]; then
             echo "publicou=sim" >> "$GITHUB_OUTPUT"
-            python scripts/publicar_reels.py --banco estado/tronqueira.db --agenda agenda_shorts.json data/agenda_shorts_manual.json \
+            python scripts/publicar_reels.py --banco estado/tronqueira.db --agenda $AGENDAS \
               --registro docs/registros/distribuicao.md
           else
             echo "modo conferir (META_PUBLICACAO_HOMOLOGADA=${HOMOLOGADA:-vazio}, modo=$MODO): nada será publicado"
-            python scripts/publicar_reels.py --banco estado/tronqueira.db --agenda agenda_shorts.json data/agenda_shorts_manual.json --conferir \
+            python scripts/publicar_reels.py --banco estado/tronqueira.db --agenda $AGENDAS --conferir \
               --registro docs/registros/distribuicao.md
           fi
       - name: Gravar estado e registro

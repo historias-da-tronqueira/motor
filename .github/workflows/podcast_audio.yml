@@ -1,0 +1,49 @@
+name: Áudio do podcast (depois da estreia)
+# 21/12/2026: o áudio do podcast parou em 13/12, quando a produção mudou para o motor. Depois da estreia das 19h,
+# extrai o áudio do longo (sem custo de API) e deixa o mp3 e os dados num release público `podcast-EP-XXXX`.
+# O site (historias-da-tronqueira.github.io) baixa de lá ao gerar o feed. Nada sai antes da estreia no YouTube.
+on:
+  schedule:
+    - cron: "27 1 * * *"      # 22h27 em Brasília
+  workflow_dispatch:
+permissions:
+  contents: write              # criar o release público do áudio
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  audio:
+    if: (github.repository == 'historias-da-tronqueira/motor' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/dados
+        if: env.TRONQUEIRA_REPO_DADOS != github.repository
+        with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_TOKEN }}"}
+      - name: Episódios que já estrearam sem áudio
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/podcast_pendentes.py docs/calendario_lancamento.json "$GITHUB_REPOSITORY" | tee pendentes.txt
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+      - name: Extrair e publicar o áudio
+        env:
+          DADOS_TOKEN: ${{ secrets.DADOS_TOKEN || github.token }}
+          MOTOR_TOKEN: ${{ github.token }}
+          R: ${{ secrets.REPO_DADOS || github.repository }}
+        run: |
+          set -e
+          mkdir -p podcast
+          for ep in $(cat pendentes.txt); do
+            case "$ep" in EP-[0-9][0-9][0-9][0-9]) ;; *) echo "episódio inválido: $ep"; exit 1;; esac
+            mkdir -p "w_$ep"
+            GH_TOKEN="$DADOS_TOKEN" gh release download "midia-$ep" -R "$R" -p 'video_1080p.mp4' -p 'metadados.json' -D "w_$ep" --clobber
+            # voz falada: mono 64 kbps é o padrão de podcast; loudness de podcast (-16 LUFS)
+            ffmpeg -v error -y -i "w_$ep/video_1080p.mp4" -vn -af "loudnorm=I=-16:TP=-1.5:LRA=11" -ac 1 -ar 44100 \
+              -c:a libmp3lame -b:a 64k -id3v2_version 3 "podcast/$ep.mp3"
+            python3 scripts/dados_podcast.py "$ep" "w_$ep/metadados.json" "podcast/$ep.mp3" > "podcast/$ep.json"
+            GH_TOKEN="$MOTOR_TOKEN" gh release create "podcast-$ep" -R "$GITHUB_REPOSITORY" \
+              --title "Podcast $ep" --notes "Áudio do episódio para o feed do podcast (publicado depois da estreia)." \
+              "podcast/$ep.mp3" "podcast/$ep.json"
+            echo "$ep ok: $(du -h podcast/$ep.mp3 | cut -f1)"
+            rm -rf "w_$ep"
+          done
