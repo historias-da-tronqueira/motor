@@ -23,3 +23,18 @@ def test_fora_do_actions_imprime(monkeypatch, capsys):
     assert not config.em_repositorio_publico()
     config.registrar('custo R$ 5,15', 'omitido')
     assert capsys.readouterr().out.strip() == 'custo R$ 5,15'
+
+
+def test_motor_publico_sem_o_secret_dos_dados_continua_publico(monkeypatch):
+    monkeypatch.setenv('GITHUB_REPOSITORY', 'historias-da-tronqueira/motor')
+    monkeypatch.setenv('TRONQUEIRA_REPO_DADOS', 'historias-da-tronqueira/motor')   # REPO_DADOS ausente
+    assert config.em_repositorio_publico()
+
+
+def test_testes_dos_workflows_rodam_sem_token():
+    """R2: a etapa de testes não recebe o token dos dados (o job inteiro tem GH_TOKEN)."""
+    from pathlib import Path
+    for wf in ('produzir.yml', 'cortes_extras_lote.yml'):
+        texto = Path('.github/workflows', wf).read_text()
+        bloco = texto.split('- name: Testes', 1)[1].split('- name:', 1)[0]
+        assert "GH_TOKEN: ''" in bloco and "GITHUB_TOKEN: ''" in bloco, wf

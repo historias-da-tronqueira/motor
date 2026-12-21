@@ -50,6 +50,8 @@ jobs:
           path: ~/.cache/huggingface
           key: whisper-small-v1
       - name: Testes
+        # o código em teste não recebe o token dos dados (auditoria, R2)
+        env: {GH_TOKEN: '', GITHUB_TOKEN: ''}
         run: python -m pytest -q tests/
       - name: Baixar o estado
         run: bash scripts/estado.sh baixar estado/tronqueira.db
