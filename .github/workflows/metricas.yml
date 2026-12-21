@@ -48,6 +48,7 @@ jobs:
           META_PAGE_TOKEN: ${{ secrets.META_PAGE_TOKEN }}
           META_PAGE_ID: ${{ secrets.META_PAGE_ID }}
           META_IG_ID: ${{ secrets.META_IG_ID }}
+          WINDSOR_API_KEY: ${{ secrets.WINDSOR_API_KEY }}      # reserva: o token de publicação não lê métricas
         run: python scripts/coletar_meta.py --banco estado/tronqueira.db
       - name: Características para o aprendizado
         run: python scripts/aprendizado.py --banco estado/tronqueira.db --resumo

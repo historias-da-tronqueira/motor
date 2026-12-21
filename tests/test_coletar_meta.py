@@ -26,6 +26,10 @@ class Http:
         self.recusa = recusa
 
     def get(self, url, params=None, timeout=0):
+        if 'connectors.windsor.ai' in url:
+            return R({'data': [{'media_id': 'm1', 'timestamp': '2026-12-20T15:00:00+0000', 'media_caption': 'O rei',
+                                'media_views': 99, 'media_reel_avg_watch_time': 12000,
+                                'post_id': '99_123', 'post_impressions': 300}]})
         if url.endswith('/77/media'):
             return R({'data': [
                 {'id': 'm1', 'caption': 'O rei chamou o raio. A história', 'media_product_type': 'REELS',
@@ -59,3 +63,13 @@ def test_metrica_recusada_fica_de_fora_e_nao_vira_zero():
     rel = cm.coletar(con, CFG, Http(recusa=('saved',)), AGORA)
     assert 'salvamentos' not in _linhas(con)['m1'] and _linhas(con)['m1']['views'] == 40
     assert len(rel['recusas']) == 1 and 'segredo' not in str(rel)
+
+
+def test_sem_permissao_de_metricas_nao_grava_so_curtidas_e_usa_a_reserva():
+    """21/12/2026: o token publica, mas a Meta recusa todas as métricas (#10 e #200)."""
+    http = Http(recusa=tuple(cm.IG_METRICAS) + tuple(cm.FB_METRICAS))
+    con = sqlite3.connect(':memory:')
+    assert cm.coletar(con, CFG, http, AGORA)['instagram'] == {'posts': 0, 'via': 'nenhuma'} and _linhas(con) == {}
+    rel = cm.coletar(con, CFG, http, AGORA, chave_windsor='k')
+    assert rel['instagram']['via'] == rel['facebook']['via'] == 'windsor'
+    assert _linhas(con)['m1'] == {'views': 99, 'tempo_medio_s': 12.0} and _linhas(con)['99_123'] == {'impressoes': 300}

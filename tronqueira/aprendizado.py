@@ -355,9 +355,12 @@ def resumo(con) -> list:
     if redes:
         por = {}
         for r in redes:
-            if r.get('views') not in (None, ''):      # ausente não é zero (auditoria S11-19)
-                por.setdefault(r['plataforma'], []).append(float(r['views']))
-        L.append('- Outras redes (views perto de D+7): ' + ', '.join(
+            # o Facebook devolve as visualizações do Reel zeradas; o que mede lá são as impressões (21/12/2026: o
+            # resumo dizia média 6 com Reels de 300 a 1.000 impressões)
+            v = r.get('impressoes') if r['plataforma'] == 'facebook' and r.get('impressoes') is not None else r.get('views')
+            if v not in (None, ''):      # ausente não é zero (auditoria S11-19)
+                por.setdefault(r['plataforma'], []).append(float(v))
+        L.append('- Outras redes (views perto de D+7; Facebook em impressões): ' + ', '.join(
             f'{k} {len(v)} posts, média {sum(v) / len(v):.0f}' for k, v in sorted(por.items())))
     if len(longos) >= 30:
         L += resumo_regressao(longos)

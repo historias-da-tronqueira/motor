@@ -96,7 +96,7 @@ def texto(r: dict) -> str:
     linhas = ['Estimativa pelo livro-caixa, com longo diário (um por dia):', '']
     for i in r['itens']:
         if i['fornecedor'] == 'teto do mês':
-            linhas.append(f"- **Teto do mês (R$ 160):** gastos R$ {_r(i['gasto_brl'])}; sobram R$ {_r(i['saldo_brl'])}, "
+            linhas.append(f"- **Teto do mês (R$ 280):** gastos R$ {_r(i['gasto_brl'])}; sobram R$ {_r(i['saldo_brl'])}, "
                           f"cerca de **{i['longos_restantes']} longos** a R$ {_r(i['custo_por_longo_brl'])}.")
         else:
             moeda = 'US$' if i['moeda'] == 'usd' else 'R$'
