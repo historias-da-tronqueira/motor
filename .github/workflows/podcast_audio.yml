@@ -12,6 +12,7 @@ env:
   TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
 jobs:
   audio:
+    if: (github.repository == 'historias-da-tronqueira/motor' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
