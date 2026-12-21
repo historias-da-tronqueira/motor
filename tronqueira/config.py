@@ -31,6 +31,9 @@ def repo_dados() -> str:
     return r
 
 
+REPOSITORIOS_PUBLICOS = {'historias-da-tronqueira/motor'}
+
+
 def em_repositorio_publico() -> bool:
     """True quando o código roda no motor público: o repositório da execução não é o dos dados.
 
@@ -39,6 +42,10 @@ def em_repositorio_publico() -> bool:
     """
     proprio = os.environ.get('GITHUB_REPOSITORY', '')
     dados = os.environ.get('TRONQUEIRA_REPO_DADOS', '')
+    # 21/12/2026 (auditoria, R1): sem o secret REPO_DADOS o workflow cai em `github.repository`, e o motor público
+    # passaria a se achar o repositório dos dados. O nome do motor público vale por si.
+    if proprio.lower() in REPOSITORIOS_PUBLICOS:
+        return True
     return bool(proprio and dados and proprio != dados)
 
 
