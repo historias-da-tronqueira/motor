@@ -156,14 +156,14 @@ def contagem_aberturas(con, aberturas) -> dict:
 def abertura_do_teste(con, padrao: str, aberturas, semente: str = '') -> str:
     """Tipo de gancho do próximo episódio.
 
-    Fase 1 (exploração): enquanto algum tipo tiver menos de 2 longos com retenção D+7, vai o tipo menos usado
+    Fase 1 (exploração): enquanto algum tipo tiver menos de 2 longos medidos em D+7, vai o tipo menos usado
     entre os episódios prontos; no empate, o padrão da pauta.
-    Fase 2 (bandido): sorteio de Thompson sobre a retenção aos 30 s (aprendizado.escolher), reproduzível pela
+    Fase 2 (bandido): sorteio de Thompson sobre a fração assistida (aprendizado.escolher), reproduzível pela
     semente (o id do episódio).
     """
     try:
         from . import aprendizado
-        d = aprendizado.escolher(con, 'abertura', list(aberturas), 'retencao_30s', semente or padrao)
+        d = aprendizado.escolher(con, 'abertura', list(aberturas), aprendizado.fracao_assistida, semente or padrao)
         if d.get('escolha'):
             return d['escolha']
     except Exception:   # noqa: BLE001  (sem base de métricas ainda: segue a exploração)
@@ -188,11 +188,11 @@ def resumo_t3(con, calendario: list) -> list:
             r = con.execute("SELECT dados FROM metricas_video WHERE video_id=? AND marco='D+7'", (vid,)).fetchone()
         except Exception:   # noqa: BLE001  (tabela de métricas ainda não criada)
             r = None
-        ret = json.loads(r[0]).get('retencao_30s') if r else None
-        if ret is not None:
-            grupos.setdefault(ab, []).append(float(ret))
+        pct = json.loads(r[0]).get('averageViewPercentage') if r else None
+        if pct not in (None, ''):
+            grupos.setdefault(ab, []).append(float(pct) / 100)
     n = sum(len(v) for v in grupos.values())
     L = [f'- T3 (gancho): {n} de 12 longos com D+7.']
     for ab, v in sorted(grupos.items()):
-        L.append(f'  - {ab}: {len(v)} vídeo(s), retenção média aos 30 s {100 * sum(v) / len(v):.0f}%')
+        L.append(f'  - {ab}: {len(v)} vídeo(s), assistiram em média {100 * sum(v) / len(v):.0f}% do vídeo')
     return L
