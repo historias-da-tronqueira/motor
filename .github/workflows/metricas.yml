@@ -42,6 +42,13 @@ jobs:
           python scripts/metricas.py --banco estado/tronqueira.db $extra
       - name: Rotação das miniaturas (teste T1)
         run: python scripts/rotacionar_miniaturas.py --banco estado/tronqueira.db
+      - name: Métricas do Instagram e do Facebook (direto na Meta)
+        continue-on-error: true
+        env:
+          META_PAGE_TOKEN: ${{ secrets.META_PAGE_TOKEN }}
+          META_PAGE_ID: ${{ secrets.META_PAGE_ID }}
+          META_IG_ID: ${{ secrets.META_IG_ID }}
+        run: python scripts/coletar_meta.py --banco estado/tronqueira.db
       - name: Características para o aprendizado
         run: python scripts/aprendizado.py --banco estado/tronqueira.db --resumo
       - name: Aviso de saldo (Anthropic, Gemini e teto do mês)

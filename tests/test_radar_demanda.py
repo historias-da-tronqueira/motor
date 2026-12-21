@@ -52,7 +52,9 @@ def test_sem_resultado_so_e_refeito_depois_de_30_dias():
     v = radar.VERSAO
     assert radar.precisa_medir(None, AGORA)
     assert radar.precisa_medir({'versao': v - 1, 'videos': 5}, AGORA)
-    assert not radar.precisa_medir({'versao': v, 'videos': 5}, AGORA)
+    assert not radar.precisa_medir({'versao': v, 'videos': 5, 'medido_em': (AGORA - timedelta(days=20)).isoformat()}, AGORA)
+    # 21/12: a pesquisa não para; medida com 21 dias volta para a fila
+    assert radar.precisa_medir({'versao': v, 'videos': 5, 'medido_em': (AGORA - timedelta(days=21)).isoformat()}, AGORA)
     recente = {'versao': v, 'videos': 0, 'medido_em': (AGORA - timedelta(days=10)).isoformat()}
     antigo = {'versao': v, 'videos': 0, 'medido_em': (AGORA - timedelta(days=31)).isoformat()}
     assert not radar.precisa_medir(recente, AGORA)

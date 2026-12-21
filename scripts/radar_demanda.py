@@ -47,6 +47,7 @@ VERSAO = 3   # v3 (05/12): categorias alheias fora, ficção original fora, sina
 CATEGORIAS_FORA = {'1': 'Filmes e animação', '10': 'Música', '30': 'Filmes', '44': 'Trailers'}
 CONCENTRACAO_MAX = 0.6
 REFAZER_SEM_RESULTADO_DIAS = 30
+REFAZER_DIAS = 21   # 21/12/2026: a procura muda; sem isto o radar media o banco uma vez e parava de pesquisar
 
 
 def nucleo(q: str) -> list:
@@ -155,16 +156,15 @@ def metricas(linhas: list) -> dict:
 
 
 def precisa_medir(m: dict | None, agora: datetime) -> bool:
-    """Mede de novo quando falta, quando é de versão antiga ou quando não achou nada há mais de 30 dias."""
+    """Mede de novo quando falta, quando é de versão antiga, quando a medida passou de REFAZER_DIAS ou quando não
+    achou nada há mais de 30 dias."""
     if not m or m.get('versao') != VERSAO:
         return True
-    if m.get('videos'):
-        return False
     try:
         quando = datetime.fromisoformat(m['medido_em'])
     except (KeyError, ValueError):
         return True
-    return (agora - quando).days >= REFAZER_SEM_RESULTADO_DIAS
+    return (agora - quando).days >= (REFAZER_DIAS if m.get('videos') else REFAZER_SEM_RESULTADO_DIAS)
 
 
 def _inscritos(c: dict):
@@ -251,6 +251,8 @@ def main():
         p['consulta'] = consulta(p['protagonista'], p['titulo'], p['category'])
     agora = datetime.now(timezone.utc)
     faltam = [q for q in dict.fromkeys(p['consulta'] for p in pautas) if q and precisa_medir(medidas.get(q), agora)]
+    # o que nunca foi medido vem antes; depois, da medida mais velha para a mais nova
+    faltam.sort(key=lambda q: (medidas.get(q) or {}).get('medido_em') or '')
     print(f'{len(medidas)} medidos, {len(faltam)} faltando; limite desta execução {limite}')
     if not faltam:
         (saida / 'RADAR.md').write_text(relatorio(pautas, medidas), encoding='utf-8')
@@ -259,7 +261,10 @@ def main():
     feitos = 0
     try:
         for q in faltam[:limite]:
+            antes = medidas.get(q) or {}
             medidas[q] = medir(q, tk, agora)
+            if antes.get('versao') == VERSAO and antes.get('videos'):      # a tendência do tema fica registrada
+                medidas[q]['anterior'] = {k: antes.get(k) for k in ('medido_em', 'procura', 'nota')}
             feitos += 1
             time.sleep(2)   # sem rajada: o 429 veio com chamadas seguidas
             print(f"{q}: nota {medidas[q]['nota']} procura {medidas[q]['procura']} espaço {medidas[q]['espaco']}")

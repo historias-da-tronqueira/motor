@@ -57,6 +57,36 @@ def _falha(con, ep, rel, motivo):
     return rel
 
 
+MAX_IMAGENS_EMPRESTADAS = 2
+
+
+def _emprestar_imagens(blocos: list, imgs: dict, faltando: list, pasta_img: Path, guarda, pasta: Path) -> list:
+    """Até 2 cenas que a conferência reprovou em todas as tentativas usam um enquadramento fechado da cena aprovada
+    mais próxima (a anterior, de preferência), como já acontece com o bloco que continua a cena. Em 14/12/2026 o
+    EP-0019 (R$ 6,98) foi perdido por UMA imagem com lampião anacrônico. A primeira imagem do vídeo não é emprestada:
+    ela é o gancho. Devolve os blocos cobertos."""
+    ordens = [b['ordem'] for b in blocos]
+    if not faltando or len(faltando) > MAX_IMAGENS_EMPRESTADAS or ordens[0] in faltando:
+        return []
+    from PIL import Image
+    aprovadas, feitos = dict(imgs), []
+    for o in faltando:
+        i = ordens.index(o)
+        fonte = next((aprovadas[x] for x in reversed(ordens[:i]) if x in aprovadas), None)
+        if not fonte:
+            return feitos
+        destino = pasta_img / f'b{o:02d}.png'
+        with Image.open(fonte) as im:
+            r = visao.recorte_padrao(o)
+            w, h = im.size
+            caixa = (int(r['x'] * w), int(r['y'] * h), int((r['x'] + r['w']) * w), int((r['y'] + r['h']) * h))
+            im.convert('RGB').crop(caixa).resize((w, h), Image.LANCZOS).save(destino)
+        imgs[o] = destino
+        guarda.guardar(pasta, [f'imagens/{destino.name}'])
+        feitos.append(o)
+    return feitos
+
+
 def _imagens_em_lote(con, ep, com_imagem, tradicao, pasta_img, guarda, pasta, conferir, extra, retratos=None) -> list:
     """As cenas que ainda não têm imagem vão num lote só, pela metade do preço (mesmo modelo, mesmo pedido). Cada
     imagem entregue passa pela mesma conferência por visão do avulso; a reprovada é apagada e o avulso refaz.
@@ -209,6 +239,13 @@ def produzir(con, ep: str, pasta: Path, guarda, minutos: int = 7, chamar=None, p
                 faltando = [b['ordem'] for b in com_imagem if b['ordem'] not in imgs]
                 rel['etapas']['imagens'] = {'prontas': len(imgs), 'faltando': faltando,
                                             'reprovadas': [f for f in falhas if 'visão' in f.get('motivo', '')]}
+                # só a cena que a visão reprovou; a que o fornecedor não entregou espera a retomada
+                reprovados = {f['bloco'] for f in falhas if 'visão' in f.get('motivo', '')}
+                emprestadas = (_emprestar_imagens(com_imagem, imgs, faltando, pasta_img, guarda, pasta)
+                               if set(faltando) <= reprovados else [])
+                if emprestadas:
+                    rel['etapas']['imagens']['emprestadas'] = emprestadas
+                    faltando = [o for o in faltando if o not in emprestadas]
                 if faltando:
                     return _falha(con, ep, rel, f'faltaram imagens: {faltando}')
                 mudar_estado(con, ep, 'RENDER', 'mídia completa')

@@ -239,3 +239,40 @@ def test_cortes_extras_nao_entram_com_producao_disparada_ou_ocupada():
     cal = CAL + [{'episodio': 'EP-0021', 'data': '2026-12-10'}]
     assert 'cortes_extras' not in [a['acao'] for a in ld.decidir(con, cal, FILA, MANHA, False)['acoes']]
     assert 'cortes_extras' not in [a['acao'] for a in ld.decidir(con, cal, FILA, MANHA, True)['acoes']]
+
+
+def _banco_retomada(episodios, eventos=()):
+    con = _banco()
+    con.execute('ALTER TABLE episodes ADD COLUMN created_at TEXT')
+    con.execute('CREATE TABLE episode_events (id INTEGER PRIMARY KEY, episode_id TEXT, to_state TEXT, reason TEXT)')
+    con.executemany('INSERT INTO episodes VALUES (?,?,?,?)', episodios)
+    con.executemany('INSERT INTO episode_events (episode_id, to_state, reason) VALUES (?,?,?)', eventos)
+    return con
+
+
+def test_episodio_pago_que_parou_nas_imagens_volta_antes_de_pauta_nova():
+    """21/12/2026: EP-0032 parou no teto de gasto do Gemini com o roteiro pago."""
+    agora = datetime(2026, 12, 22, 11, 13, tzinfo=timezone.utc)
+    con = _banco_retomada([('EP-0032', 'MIDIA', 'I12', '2026-12-21 20:14:53')])
+    acoes = ld.decidir(con, CAL, FILA, agora, False)['acoes']
+    assert [a for a in acoes if a['acao'] == 'retomar'] == [{'acao': 'retomar', 'episodio': 'EP-0032'}]
+    assert not {'produzir', 'cortes_extras'} & {a['acao'] for a in acoes}
+    assert 'retomar' not in [a['acao'] for a in ld.decidir(con, CAL, FILA, agora, True)['acoes']]
+
+
+def test_retomada_so_de_falha_por_imagem_recente_e_sem_insistir():
+    agora = datetime(2026, 12, 22, 11, 13, tzinfo=timezone.utc)
+    imagem = ('EP-0019', 'FALHA', 'faltaram imagens: [4]')
+    ep = ('EP-0019', 'FALHA', 'I18', '2026-12-14 07:06:25')
+    assert ld.para_retomar(_banco_retomada([ep], [imagem]), agora) == 'EP-0019'
+    assert ld.para_retomar(_banco_retomada([ep], [imagem] * 3), agora) is None
+    assert ld.para_retomar(_banco_retomada([ep], [('EP-0019', 'FALHA', 'roteiro reprovado após 4 rodadas')]), agora) is None
+    velho = ('EP-0019', 'FALHA', 'I18', '2026-12-01 07:06:25')
+    assert ld.para_retomar(_banco_retomada([velho], [imagem]), agora) is None
+
+
+def test_retomar_dispara_a_producao_do_mesmo_episodio(monkeypatch):
+    chamadas = []
+    monkeypatch.setattr(ld, '_gh', lambda *a: chamadas.append(a) or '')
+    ld.executar('dono/motor', [{'acao': 'retomar', 'episodio': 'EP-0032'}])
+    assert 'inputs[episodio]=EP-0032' in chamadas[0] and 'produzir.yml' in chamadas[0][2]
