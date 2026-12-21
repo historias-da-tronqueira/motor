@@ -8,6 +8,10 @@ on:
       quando:
         description: "publishAt em UTC (19h de Brasília = 22:00Z), ex.: 2026-12-04T22:00:00Z"
         required: true
+      so_facebook:
+        description: "sim = só agenda na Página um longo que já está no YouTube (não sobe nada no canal)"
+        required: false
+        default: "nao"
 permissions:
   contents: write
 concurrency:
@@ -48,16 +52,19 @@ jobs:
       - env:
           EPISODIO: ${{ inputs.episodio }}
           QUANDO: ${{ inputs.quando }}
+          SO_FACEBOOK: ${{ inputs.so_facebook }}
         run: |
           [[ "$EPISODIO" =~ ^EP-[0-9]{4}$ && "$QUANDO" =~ ^[0-9T:Z.+-]{0,30}$ ]] || { echo "entrada inválida"; exit 1; }
-          python scripts/publicar_longo.py "$EPISODIO" "$QUANDO"
+          if [ "$SO_FACEBOOK" = "sim" ]; then extra=(--so-facebook); else extra=(); fi
+          python scripts/publicar_longo.py "$EPISODIO" "$QUANDO" "${extra[@]}"
       - env:
           EPISODIO: ${{ inputs.episodio }}
           QUANDO: ${{ inputs.quando }}
+          SO_FACEBOOK: ${{ inputs.so_facebook }}
         run: |
           cd "${DADOS_DIR:-.}"
           git config user.name "tronqueira-bot"
           git config user.email "historias-da-tronqueira@users.noreply.github.com"
           git add docs/calendario_lancamento.json
-          git diff --cached --quiet || git commit -m "Calendário: $EPISODIO agendado para $QUANDO"
+          git diff --cached --quiet || git commit -m "Calendário: $EPISODIO agendado para $QUANDO${SO_FACEBOOK:+ (so_facebook=$SO_FACEBOOK)}"
           git push

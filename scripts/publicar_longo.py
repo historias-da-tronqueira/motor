@@ -1,6 +1,7 @@
 """Sobe e agenda um episódio longo pelo próprio canal, sem depender do computador do titular.
 
     publicar_longo.py <EP-XXXX> <publishAt ISO UTC, ex.: 2026-12-04T22:00:00Z>
+    publicar_longo.py <EP-XXXX> <hora ISO UTC> --so-facebook   (só agenda na Página um longo que já está no canal)
 
 1. Confere se já existe no canal um vídeo com o mesmo título (não sobe duas vezes).
 2. Sobe video_1080p.mp4 do release midia-<EP> como privado com publishAt, conteúdo sintético declarado e
@@ -32,8 +33,37 @@ def ja_no_canal(tk, titulo: str):
     return None
 
 
+def so_facebook(ep: str, quando: str, cal_path: Path, baixar_meta=None, agendar=None) -> str | None:
+    """Agenda na Página um longo que já está no YouTube, sem tocar no YouTube nem na data do calendário.
+
+    20/12/2026: de 14 a 20/12 o Facebook dos longos falhou (KeyError META_IG_ID). O titular pediu tudo em dia; esta
+    via repõe esses longos na Página, cada um na hora pedida. Não sobe nada no YouTube: o `main` procuraria o título
+    só nos 50 envios mais recentes e, sem achar, subiria o longo de novo."""
+    cal = json.loads(cal_path.read_text(encoding='utf-8'))
+    item = next((c for c in cal if c['episodio'] == ep), None)
+    if item is None or not item.get('youtube_video_id'):
+        print(f'Facebook: {ep} não está no calendário com vídeo no YouTube; nada feito')
+        return None
+    if item.get('facebook_video_id'):
+        print(f'Facebook: {ep} já está na Página ({item["facebook_video_id"]}); nada feito')
+        return item['facebook_video_id']
+    if baixar_meta is None:
+        def baixar_meta(e):
+            with tempfile.TemporaryDirectory() as tmp:
+                return json.loads(baixar(e, 'metadados.json', tmp).read_text(encoding='utf-8'))
+    fb = (agendar or facebook_agendado)(ep, baixar_meta(ep), quando)
+    if fb:
+        dia = (metricas.datetime.fromisoformat(quando.replace('Z', '+00:00')) - metricas.timedelta(hours=3)).date()
+        item.update({'facebook_video_id': fb, 'facebook_data': dia.isoformat()})
+        cal_path.write_text(json.dumps(cal, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
+        print(json.dumps(item, ensure_ascii=False))
+    return fb
+
+
 def main():
     ep, quando = sys.argv[1], sys.argv[2]
+    if '--so-facebook' in sys.argv[3:]:
+        sys.exit(0 if so_facebook(ep, quando, RAIZ / 'docs' / 'calendario_lancamento.json') else 1)
     tk = youtube.token_do_canal()
     with tempfile.TemporaryDirectory() as tmp:
         meta = json.loads(baixar(ep, 'metadados.json', tmp).read_text(encoding='utf-8'))

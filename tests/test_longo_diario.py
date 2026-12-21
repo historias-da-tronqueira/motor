@@ -169,3 +169,46 @@ def test_pauta_sem_medida_no_radar_entra_com_a_mediana_da_linha(monkeypatch):
     p, motivo = ld.pauta_por_dados(con, ['F10', 'F12', 'F21'], {'F10': 'Parábolas', 'F12': 'Parábolas',
                                                               'F21': 'Parábolas'}, 's')
     assert p == 'F21' and 'radar 5.00' in motivo
+
+
+def _pl():
+    spec2 = importlib.util.spec_from_file_location('publicar_longo', RAIZ / 'scripts' / 'publicar_longo.py')
+    pl = importlib.util.module_from_spec(spec2)
+    spec2.loader.exec_module(pl)
+    return pl
+
+
+def test_so_facebook_agenda_na_pagina_sem_mexer_na_data_do_youtube(tmp_path):
+    """20/12: repor na Página os longos de 14 a 20/12 sem subir nada no YouTube nem mudar a data do calendário."""
+    import json
+    pl = _pl()
+    cal = tmp_path / 'cal.json'
+    cal.write_text(json.dumps([{'episodio': 'EP-0016', 'data': '2026-12-14', 'youtube_video_id': 'Y16'},
+                               {'episodio': 'EP-0015', 'data': '2026-12-13', 'youtube_video_id': 'Y15',
+                                'facebook_video_id': 'F15'}]), encoding='utf-8')
+    pedidos = []
+
+    def agendar(ep, meta, quando):
+        pedidos.append((ep, meta['titulo'], quando))
+        return 'F16'
+
+    md = lambda e: {'titulo': 'T ' + e}   # noqa: E731
+    assert pl.so_facebook('EP-0016', '2026-12-22T18:00:00Z', cal, md, agendar) == 'F16'
+    assert pedidos == [('EP-0016', 'T EP-0016', '2026-12-22T18:00:00Z')]
+    item = json.loads(cal.read_text())[0]
+    assert item == {'episodio': 'EP-0016', 'data': '2026-12-14', 'youtube_video_id': 'Y16',
+                    'facebook_video_id': 'F16', 'facebook_data': '2026-12-22'}
+    # já na Página: não agenda de novo
+    assert pl.so_facebook('EP-0015', '2026-12-23T18:00:00Z', cal, md, agendar) == 'F15'
+    assert pl.so_facebook('EP-0016', '2026-12-23T18:00:00Z', cal, md, agendar) == 'F16'
+    assert len(pedidos) == 1
+    # fora do calendário ou falha na Meta: nada gravado
+    assert pl.so_facebook('EP-0099', '2026-12-23T18:00:00Z', cal, md, agendar) is None
+    cal.write_text(json.dumps([{'episodio': 'EP-0018', 'youtube_video_id': 'Y18'}]), encoding='utf-8')
+    assert pl.so_facebook('EP-0018', '2026-12-23T18:00:00Z', cal, md, lambda *a: None) is None
+    assert 'facebook_video_id' not in json.loads(cal.read_text())[0]
+
+
+def test_workflow_do_longo_tem_a_via_so_facebook():
+    wf = (RAIZ / '.github' / 'workflows' / 'publicar_longo.yml').read_text()
+    assert 'so_facebook:' in wf and '--so-facebook' in wf
