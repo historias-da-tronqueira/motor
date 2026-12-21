@@ -318,6 +318,14 @@ def escolher(con, fator: str, bracos: list, metrica, semente: str, minimo_por_br
             'p_melhor': prob_melhor(obs, pm)}
 
 
+def fracao_assistida(l):
+    """Fração média assistida do vídeo (averageViewPercentage / 100). 21/12/2026: a retenção aos 30 s vem vazia nos
+    longos com poucas views (o Analytics não devolve a curva), e o teste do gancho (T3) nunca saía da exploração.
+    O percentual assistido existe para todo longo medido."""
+    v = (l.get('resultado') or {}).get('averageViewPercentage')
+    return float(v) / 100 if v not in (None, '') else None
+
+
 def log_views(l):
     v = (l.get('resultado') or {}).get('views')
     return math.log1p(float(v)) if v not in (None, '') else None
@@ -332,7 +340,7 @@ def resumo(con) -> list:
     shorts = [l for l in linhas if l.get('formato') == 'short']
     L = [f'- Base: {len(longos)} longos e {len(shorts)} Shorts com características; '
          f'{sum(1 for l in longos if l["resultado"])} longos com D+7.']
-    for fator, metrica, rotulo, conj in (('abertura', 'retencao_30s', 'retenção aos 30 s', longos),
+    for fator, metrica, rotulo, conj in (('abertura', fracao_assistida, '% assistida (fração)', longos),
                                          ('linha', log_views, 'views D+7 (log)', longos),
                                          ('corte', 'views', 'views D+7 do Short por corte', shorts)):
         obs = {k: v for k, v in observacoes(conj, fator, metrica).items() if v}

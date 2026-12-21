@@ -120,3 +120,15 @@ def test_post_que_casa_com_dois_cortes_fica_sem_identificacao():
     assert A._identificar('Ogum e a guerra\nA história completa', cortes) == (None, None)   # prefixo dos dois
     cortes = {A._norm('Iansã e o búfalo'): ('EP-0002', 1)}
     assert A._identificar('Iansã e o búfalo\n...', cortes) == ('EP-0002', 1)
+
+
+def test_gancho_aprende_pela_fracao_assistida_mesmo_sem_retencao_aos_30s():
+    """21/12/2026: o YouTube não devolve a curva de retenção em longo com poucas views; o T3 usa a % assistida."""
+    con = _banco()
+    for i, (ab, pct) in enumerate([('Pergunta', 30.0), ('Pergunta', 32.0),
+                                   ('Voz de personagem', 70.0), ('Voz de personagem', 72.0)]):
+        A.salvar(con, {'video_id': f'v{i}', 'episodio': f'EP-{i}', 'formato': 'longo', 'abertura': ab})
+        con.execute('INSERT INTO metricas_video VALUES (?,?,?,?)',
+                    (f'v{i}', 'D+7', 'x', json.dumps({'averageViewPercentage': pct, 'retencao_30s': None})))
+    d = A.escolher(con, 'abertura', ['Pergunta', 'Voz de personagem'], A.fracao_assistida, 'EP-0010')
+    assert d['motivo'] == 'thompson' and d['p_melhor']['Voz de personagem'] > 0.9
