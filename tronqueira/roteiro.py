@@ -147,7 +147,7 @@ def _sistema(formato) -> str:
             + json.dumps(formato, ensure_ascii=False, indent=1))
 
 
-def pedido_escaleta(dossie, estrutura, abertura, minutos):
+def pedido_escaleta(dossie, estrutura, abertura, minutos, licoes=None):
     alvo = minutos * PALAVRAS_POR_MINUTO
     usuario = {'tarefa': 'escaleta',
                'instrucao': 'Planeje a história antes de escrever. Fidelidade total à premissa do dossiê.',
@@ -156,6 +156,8 @@ def pedido_escaleta(dossie, estrutura, abertura, minutos):
                'abertura': {'tipo': abertura, 'como_funciona': ABERTURAS.get(abertura, '')},
                'tamanho': {'minutos': minutos, 'palavras': alvo,
                            'atos': [{'ato': i + 1, 'palavras': int(alvo * p)} for i, p in enumerate(PESO_ATOS)]}}
+    if licoes:
+        usuario['licoes_dos_roteiros_anteriores'] = licoes
     return _sistema(FORMATO_ESCALETA), json.dumps(usuario, ensure_ascii=False)
 
 
@@ -170,7 +172,8 @@ def saida_do_ato(minutos, ato):
     return palavras_do_ato(minutos, ato) * 16 + 6000      # 11/12: o ato 2 de 7 min (8.900) bateu o teto em 3 tentativas
 
 
-def pedido_ato(dossie, escaleta, ato, minutos, fim_anterior=None, erros=None, versao_anterior=None, ja_ditos=None):
+def pedido_ato(dossie, escaleta, ato, minutos, fim_anterior=None, erros=None, versao_anterior=None, ja_ditos=None,
+               licoes=None):
     palavras = palavras_do_ato(minutos, ato)
     lembretes = [f'Escreva SÓ o ato {ato} de {ATOS}, com {palavras} palavras de narração no total '
                  f'(de {int(palavras * 0.85)} a {int(palavras * 1.2)}), em blocos de 20 a 38 palavras (cada bloco é uma imagem de 9 a 16 segundos).']
@@ -196,12 +199,73 @@ def pedido_ato(dossie, escaleta, ato, minutos, fim_anterior=None, erros=None, ve
     fixo = {'dossie': dossie, 'escaleta': escaleta,
             'sons_disponiveis': {k: {i: v['descricao'] for i, v in catalogo[k].items()} for k in ('ambiente', 'efeito')},
             'movimentos_disponiveis': list(MOVIMENTOS)}
+    if licoes:   # iguais em todos os atos do episódio: ficam no trecho fixo, reaproveitado do cache
+        fixo['licoes_dos_roteiros_anteriores'] = licoes
     variavel = {'tarefa': f'ato {ato}', 'ato': ato, 'fim_do_ato_anterior': fim_anterior, 'lembretes': lembretes}
     if erros:
         variavel['instrucao'] = 'Reescreva este ato corrigindo TODOS os erros. Mantenha o que está certo.'
         variavel['versao_anterior_do_ato'] = versao_anterior
         variavel['erros_a_corrigir'] = erros
     return _sistema({'blocos': [FORMATO_BLOCO]}), modelos.json_com_trecho_fixo(fixo, variavel)
+
+
+# ---------------- lições das reprovações ----------------
+
+GUIA_FATOS = ('Fatos: o revisor achou bloco que diz mais do que a fonte (nome, data, lugar, número, quem fez o quê). '
+              'Ponha na narração só o que a afirmação citada sustenta; o resto vira cena, clima ou fala, sem dado novo.')
+GUIA_TRAMA = ('Trama: roteiros foram reprovados por repetir a trama de outro episódio. Escolha conflito, motivação e '
+              'desfecho diferentes dos episódios anteriores, não só outro personagem.')
+
+
+def licoes_recentes(con, episode_id: str, janela: int = 20, maximo: int = 6) -> list:
+    """O que os revisores mais reprovaram nos últimos roteiros de outros episódios, em poucas linhas.
+
+    21/12/2026 (titular: o aprendizado das reprovações tem de voltar para o roteiro seguinte): até aqui cada episódio
+    começava do zero, e os mesmos erros se repetiam (ritmo, fato além da fonte, trama repetida). As lições saem das
+    notas e das correções do revisor gravadas em script_versions, sem chamada paga. Vão no pedido da escaleta e de
+    cada ato; a revisão continua igual, então a lição só orienta, não aprova nada."""
+    from .revisao import CRITERIOS, NOTA_MINIMA   # import tardio: revisao importa este módulo
+    linhas = con.execute('SELECT gate_result FROM script_versions WHERE episode_id != ? AND gate_result IS NOT NULL '
+                         'ORDER BY created_at DESC LIMIT ?', (episode_id, janela)).fetchall()
+    revistas, fracos, exemplos, fatos, trama, regras = 0, {}, {}, 0, 0, {}
+    for (g,) in linhas:
+        try:
+            d = json.loads(g or '{}')
+        except ValueError:
+            continue
+        for e in d.get('erros') or []:
+            if isinstance(e, dict) and e.get('regra') and e.get('msg'):
+                regras.setdefault(e['regra'], [0, str(e['msg'])[:160]])[0] += 1
+        r = d.get('revisao') or {}
+        if not r.get('notas'):
+            continue
+        revistas += 1
+        for c, n in r['notas'].items():
+            if c in CRITERIOS and isinstance(n, int) and n <= NOTA_MINIMA:
+                fracos[c] = fracos.get(c, 0) + 1
+        for pr in (r.get('parecer') or {}).get('problemas') or []:
+            c, como = pr.get('criterio'), (pr.get('como_corrigir') or '').strip()
+            if c in CRITERIOS and como and len(exemplos.setdefault(c, [])) < 2:
+                exemplos[c].append(como[:160])
+        fatos += any(f.get('tipo') in ('contradiz', 'sem_fonte') for f in (r.get('parecer') or {}).get('fatos') or []
+                     if isinstance(f, dict))
+        trama += any('repete a trama' in m for m in r.get('motivos') or [])
+    licoes = []   # fato e trama reprovam sozinhos: vêm antes das notas baixas
+    if fatos:
+        licoes.append(GUIA_FATOS + f' Aconteceu em {fatos} das últimas {revistas} revisões.')
+    if trama:
+        licoes.append(GUIA_TRAMA + f' Aconteceu em {trama} das últimas {revistas} revisões.')
+    for c, n in sorted(fracos.items(), key=lambda x: (-x[1], x[0])):
+        if n < 2:
+            continue
+        txt = f'{c}: {CRITERIOS[c]}. Nota {NOTA_MINIMA} ou menos em {n} das últimas {revistas} revisões.'
+        if exemplos.get(c):
+            txt += ' O revisor pediu, por exemplo: ' + ' / '.join(exemplos[c]) + ' (exemplos de outras histórias).'
+        licoes.append(txt)
+    for regra, (n, msg) in sorted(regras.items(), key=lambda x: -x[1][0]):
+        if n >= 2:
+            licoes.append(f'Portão {regra} reprovou {n} roteiros recentes, por exemplo: {msg}')
+    return licoes[:maximo]
 
 
 # ---------------- conferências ----------------
@@ -363,7 +427,8 @@ def gerar_roteiro(con, episode_id: str, modelo: str = 'claude-sonnet-5-5', minut
     versao = con.execute('SELECT COUNT(*) FROM script_versions WHERE episode_id = ?', (episode_id,)).fetchone()[0] + 1
     pre = f'{episode_id}:roteiro:v{versao}'
 
-    sistema, usuario = pedido_escaleta(dossie, estrutura, abertura, minutos)
+    licoes = licoes_recentes(con, episode_id)
+    sistema, usuario = pedido_escaleta(dossie, estrutura, abertura, minutos, licoes)
     escaleta = _chamar(con, f'{pre}:escaleta', modelo, sistema, usuario, 4000, chamar)
     if not escaleta:
         mudar_estado(con, episode_id, 'FALHA', 'escaleta inválida')
@@ -379,7 +444,7 @@ def gerar_roteiro(con, episode_id: str, modelo: str = 'claude-sonnet-5-5', minut
             max_saida = saida_do_ato(minutos, a)
             sistema, usuario = pedido_ato(dossie, escaleta, a, minutos, fim_anterior,
                                           erros_ato.get(a), atos[a - 1] if rodada else None,
-                                          ja_ditos=_ja_ditos(atos[:a - 1], claims))
+                                          ja_ditos=_ja_ditos(atos[:a - 1], claims), licoes=licoes)
             sufixo = f':ato{a}' + (f':r{rodada}' if rodada else '')
             resp = _chamar(con, pre + sufixo, modelo, sistema, usuario, max_saida, chamar)
             atos[a - 1] = (resp or {}).get('blocos') or atos[a - 1] or []
