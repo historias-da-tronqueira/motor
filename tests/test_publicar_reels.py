@@ -325,3 +325,103 @@ def test_sem_reserva_o_erro_fica_registrado():
     con, envio = _con(), Envio(falha_em='ig')
     feitos = _rodar(con, Http(), envio)
     assert feitos[0][2].startswith('erro: RuntimeError: caiu')
+
+
+# --- stories: cada Reel novo no Instagram é repetido nos stories (pedido do titular, 15/12) ---
+
+class EnvioComStory(Envio):
+    def __init__(self, falha_em=None, story_falha=False):
+        super().__init__(falha_em)
+        self.story_falha = story_falha
+
+    def story_instagram(self, arq, cfg, http):
+        self.chamadas.append(('story', None))
+        if self.story_falha:
+            raise RuntimeError('story recusado')
+        return 'ST-1'
+
+
+def test_reel_novo_no_instagram_vai_tambem_para_os_stories_depois_dos_reels():
+    con, envio = _con(), EnvioComStory()
+    feitos = _rodar(con, Http(), envio)
+    assert [r for r, _ in envio.chamadas] == ['ig', 'fb', 'story']
+    assert ('EP-0009', 'ig_story_1', 'ok ST-1') in feitos
+    assert _rodar(con, Http(), envio) == [] and len(envio.chamadas) == 3
+
+
+def test_erro_no_story_nao_desfaz_o_reel_e_tenta_de_novo_sem_repostar_o_reel():
+    con, envio = _con(), EnvioComStory(story_falha=True)
+    feitos = _rodar(con, Http(), envio)
+    assert ('EP-0009', 'ig_reel_1', 'ok IG-1') in feitos
+    story = [st for _, chave, st in feitos if chave == 'ig_story_1'][0]
+    assert story.startswith('story com erro') and not story.startswith('erro')
+    envio2 = EnvioComStory()
+    feitos2 = _rodar(con, Http(), envio2)
+    assert [r for r, _ in envio2.chamadas] == ['story'] and feitos2 == [('EP-0009', 'ig_story_1', 'ok ST-1')]
+
+
+def test_story_para_depois_de_tres_tentativas():
+    con = _con()
+    for _ in range(pr.MAX_TENTATIVAS):
+        _rodar(con, Http(), EnvioComStory(story_falha=True))
+    envio = EnvioComStory()
+    assert _rodar(con, Http(), envio) == [] and envio.chamadas == []
+
+
+def test_reel_que_ja_estava_na_conta_nao_vira_story():
+    ja = 'Ela jogou o manto e ouviu: "isso não mata a fome de ninguém". A história completa está no canal...'
+    con, envio = _con(), EnvioComStory()
+    _rodar(con, Http(legendas_ig=[ja]), envio)
+    assert [r for r, _ in envio.chamadas] == ['fb']
+
+
+def test_story_interrompido_vira_incerto_e_nao_repete():
+    con = _con()
+    _rodar(con, Http(), Envio())                                  # Reels saem sem story (envio sem stories)
+    pr._registrar(con, 'EP-0009', 'ig_story_1', pr.quando(ITEM), 'enviando')
+    envio = EnvioComStory()
+    assert _rodar(con, Http(), envio) == [('EP-0009', 'ig_story_1', 'resultado_incerto')]
+    assert envio.chamadas == [] and _rodar(con, Http(), envio) == []
+
+
+def test_conferir_mostra_o_story_sem_gravar():
+    con, envio = _con(), EnvioComStory()
+    feitos = _rodar(con, Http(), envio, conferir=True)
+    assert [c for _, c, _ in feitos] == ['ig_reel_1', 'fb_reel_1', 'ig_story_1'] and envio.chamadas == []
+    assert con.execute('SELECT count(*) FROM publicacoes_redes').fetchone()[0] == 0
+
+
+def test_sem_stories_publica_so_os_reels():
+    con, envio = _con(), EnvioComStory()
+    pr.publicar(con, [ITEM], AS_18H10, CFG, Http(), envio=envio, hashtags=lambda ep: [],
+                baixar=lambda it, pasta: pasta / 'c.mp4', stories=False)
+    assert [r for r, _ in envio.chamadas] == ['ig', 'fb']
+
+
+def test_registro_anota_o_story_como_stories(tmp_path):
+    reg = tmp_path / 'distribuicao.md'
+    pr.anotar(reg, AS_18H10, [('EP-0009', 'ig_story_1', 'ok ST-1')])
+    assert 'corte_1 | instagram stories (Meta direto, ST-1)' in reg.read_text(encoding='utf-8')
+
+
+def test_story_no_instagram_usa_o_mesmo_envio_com_rotulo_e_sem_legenda(tmp_path):
+    arq = tmp_path / 'c.mp4'
+    arq.write_bytes(b'abc')
+
+    class H:
+        def __init__(self):
+            self.posts = []
+
+        def post(self, url, **kw):
+            self.posts.append((url, kw.get('data')))
+            return Resp({'id': 'C1'} if url.endswith('/media') else {'id': 'S1'} if 'publish' in url else {})
+
+        def get(self, url, **kw):
+            return Resp({'status_code': 'FINISHED'})
+
+    h = H()
+    assert pr.meta.story_instagram(arq, {'META_PAGE_TOKEN': 'x', 'META_IG_ID': 'IG'}, h, espera=lambda s: None) == 'S1'
+    campos = h.posts[0][1]
+    assert campos['media_type'] == 'STORIES' and campos['is_ai_generated'] == 'true'
+    assert campos['upload_type'] == 'resumable' and 'caption' not in campos
+    assert h.posts[1][1] == b'abc' and h.posts[2][1]['creation_id'] == 'C1'

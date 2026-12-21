@@ -1,5 +1,5 @@
 name: Remover cópias repetidas de Shorts
-# 20/12/2026, pedido do Osvaldo: apaga cópias agendadas de Shorts já públicos. O script confere cada vídeo na hora
+# 20/12/2026, pedido do titular: apaga cópias agendadas de Shorts já públicos. O script confere cada vídeo na hora
 # (privado, agendado, com original público de mesma chave ou título) e nunca toca no original.
 on:
   workflow_dispatch:

@@ -213,25 +213,65 @@ def publicados_no_registro(registro) -> set:
     return feitos
 
 
+def _story_pendente(con, ep: str, n) -> tuple:
+    """(falta o story?, estado do story). Só repete nos stories o Reel que este publicador pôs no ar: o Reel
+    encontrado na conta (saiu por outra via) fica fora, e o story também respeita o limite de tentativas."""
+    reel = con.execute('SELECT status, id_externo FROM publicacoes_redes WHERE episodio=? AND item=?',
+                       (ep, f'ig_reel_{n}')).fetchone()
+    st = _estado(con, ep, f'ig_story_{n}')
+    if not reel or reel[0] != 'ok' or str(reel[1] or '').startswith('já publicado'):
+        return False, st
+    if st and (st[0] in ('ok', 'resultado_incerto') or (st[1] or 0) >= MAX_TENTATIVAS):
+        return False, st
+    return True, st
+
+
+def _story(con, it: dict, st, cfg: dict, http, envio, baixar, pasta: Path, conferir: bool) -> tuple:
+    """Repete o Reel do item nos stories. Nunca levanta: erro no story não desfaz nem segura o Reel."""
+    ep, q, chave = it['episodio'], quando(it), f"ig_story_{it['n']}"
+    if st and st[0] == 'enviando':
+        if not conferir:
+            _registrar(con, ep, chave, q, 'resultado_incerto', erro='envio anterior interrompido')
+        return ep, chave, 'resultado_incerto'
+    if conferir:
+        return ep, chave, 'sairia agora'
+    _registrar(con, ep, chave, q, 'enviando')
+    try:
+        ident = envio.story_instagram(baixar(it, pasta), cfg, http)
+        _registrar(con, ep, chave, q, 'ok', id_externo=str(ident))
+        return ep, chave, f'ok {ident}'
+    except Exception as e:   # noqa: BLE001
+        _registrar(con, ep, chave, q, 'erro', erro=f'{type(e).__name__}: {e}'[:1000])
+        return ep, chave, f'story com erro (o Reel segue publicado): {e}'
+
+
 def publicar(con, agenda: list, agora: datetime, cfg: dict, http=None, envio=meta, conferir=False,
-             hashtags=hashtags_do_longo, baixar=baixar_corte, registro=None, ler_conta=True, reserva=None) -> list:
+             hashtags=hashtags_do_longo, baixar=baixar_corte, registro=None, ler_conta=True, reserva=None,
+             stories=True) -> list:
     """[(episodio, item, status)] do que foi feito (ou seria feito, com conferir=True).
 
     reserva: segunda via (Windsor) usada só quando a primeira falha num post. Antes de usá-la, a conta é lida de novo,
-    para não repetir um post que a primeira via chegou a publicar apesar do erro."""
+    para não repetir um post que a primeira via chegou a publicar apesar do erro.
+    stories: cada Reel que este publicador põe no Instagram é repetido nos stories logo depois (pedido do titular
+    em 15/12). Só vale para o envio direto pela Meta, que sabe fazer story."""
     http = meta._http(http)
+    stories = stories and hasattr(envio, 'story_instagram') and not getattr(envio, 'usa_url', False)
     no_registro = publicados_no_registro(registro) if registro else set()
-    pendentes = []
+    pendentes, stories_pendentes = [], []
     for it in vencidos(agenda, agora):
         for rede in redes_do_item(it):
             chave = f"{rede}_reel_{it['n']}"
             st = _estado(con, it['episodio'], chave)
             if st and (st[0] in ('ok', 'resultado_incerto') or (st[1] or 0) >= MAX_TENTATIVAS):
+                if stories and rede == 'ig':
+                    falta, st_story = _story_pendente(con, it['episodio'], it['n'])
+                    if falta:
+                        stories_pendentes.append((it, st_story))
                 continue
             pendentes.append((it, rede, chave, st))
-    if not pendentes:
+    if not pendentes and not stories_pendentes:
         return []
-    publicados = ja_publicados(cfg, http) if ler_conta else {}
+    publicados = ja_publicados(cfg, http) if ler_conta and pendentes else {}
     feitos, pasta, tags = [], Path(tempfile.mkdtemp()), {}
     for it, rede, chave, st in pendentes:
         ep, q = it['episodio'], quando(it)
@@ -248,6 +288,8 @@ def publicar(con, agenda: list, agora: datetime, cfg: dict, http=None, envio=met
             continue
         if conferir:
             feitos.append((ep, chave, 'sairia agora'))
+            if stories and rede == 'ig':
+                stories_pendentes.append((it, None))
             continue
         _registrar(con, ep, chave, q, 'enviando')          # intenção gravada antes da chamada externa
         texto = None
@@ -259,6 +301,8 @@ def publicar(con, agenda: list, agora: datetime, cfg: dict, http=None, envio=met
             _registrar(con, ep, chave, q, 'ok', id_externo=str(ident))
             publicados.setdefault(rede, []).append(_norm(texto))
             feitos.append((ep, chave, f'ok {ident}'))
+            if stories and rede == 'ig':
+                stories_pendentes.append((it, _estado(con, ep, f"ig_story_{it['n']}")))
         except Exception as e:   # noqa: BLE001  uma rede com erro não segura a outra
             erro = f'{type(e).__name__}: {e}'
             if reserva is not None and texto is not None:
@@ -271,11 +315,16 @@ def publicar(con, agenda: list, agora: datetime, cfg: dict, http=None, envio=met
                     _registrar(con, ep, chave, q, 'ok', id_externo=f'{ident} (reserva)')
                     publicados.setdefault(rede, []).append(_norm(texto))
                     feitos.append((ep, chave, f'ok {ident} (reserva)'))
+                    if stories and rede == 'ig':
+                        stories_pendentes.append((it, _estado(con, ep, f"ig_story_{it['n']}")))
                     continue
                 except Exception as e2:   # noqa: BLE001
                     erro += f' | reserva: {type(e2).__name__}: {e2}'
             _registrar(con, ep, chave, q, 'erro', erro=erro[:1000])
             feitos.append((ep, chave, f'erro: {erro}'))
+    # os stories vêm depois de todos os Reels, para um story lento ou com erro nunca atrasar um Reel
+    for it, st in stories_pendentes:
+        feitos.append(_story(con, it, st, cfg, http, envio, baixar, pasta, conferir))
     return feitos
 
 
@@ -290,8 +339,10 @@ def anotar(registro: Path, agora: datetime, feitos: list, via: str = 'Meta diret
     for ep, chave, st in feitos:
         if not st.startswith('ok '):
             continue
-        rede, _, n = chave.split('_')
+        rede, tipo, n = chave.split('_')
         nome = 'instagram' if rede == 'ig' else 'facebook'
+        if tipo == 'story':
+            nome = 'instagram stories'
         linhas.append(f"| {agora.astimezone(BRT):%Y-%m-%d} | {agora.astimezone(BRT):%H:%M} | {ep} | corte_{n} | "
                       f"{nome} ({via}, {st[3:]}) | publicador próprio do motor |")
     if linhas:
@@ -306,6 +357,7 @@ def main():
     a.add_argument('--agora')
     a.add_argument('--conferir', action='store_true')
     a.add_argument('--registro')
+    a.add_argument('--sem-stories', action='store_true', help='publica só os Reels, sem repetir nos stories')
     args = a.parse_args()
     nomes = ('META_PAGE_TOKEN', 'META_PAGE_ID', 'META_IG_ID', 'META_APP_ID')
     cfg = {k: os.environ.get(k, '') for k in nomes}
@@ -342,7 +394,7 @@ def main():
         from tronqueira import windsor
         reserva = windsor.Envio()          # só entra se a Meta recusar um post
     feitos = publicar(con, agenda, agora, cfg, http, envio=envio, conferir=args.conferir, registro=args.registro,
-                      ler_conta=ler_conta, reserva=reserva)
+                      ler_conta=ler_conta, reserva=reserva, stories=not args.sem_stories)
     for f in feitos:
         print(*f)
     if not feitos:

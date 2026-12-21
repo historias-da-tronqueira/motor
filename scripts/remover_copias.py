@@ -1,4 +1,4 @@
-"""Apaga do canal cópias repetidas de Shorts que ainda não estrearam (pedido do Osvaldo em 20/12/2026).
+"""Apaga do canal cópias repetidas de Shorts que ainda não estrearam (pedido do titular em 20/12/2026).
 
 Só apaga um vídeo quando tudo isto vale, conferido na hora pela API do canal:
 - é do canal da Tronqueira (token conferido);
