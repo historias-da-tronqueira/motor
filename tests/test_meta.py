@@ -129,19 +129,25 @@ def test_homologacao_facebook_transfere_sem_finalizar(tmp_path):
 
 def test_longo_na_pagina_nao_exige_instagram(tmp_path, monkeypatch):
     """20/12: sem META_IG_ID no ambiente (publicar_longo.yml), o vídeo na Página tem de sair mesmo assim.
-    21/12: envio simples com `source` e token de Página (o retomável foi recusado com 1363019)."""
+    21/12: envio em partes (start, transfer, finish) com o token de Página; o envio inteiro deu 413."""
     for k, v in {'META_PAGE_TOKEN': 'tk', 'META_PAGE_ID': 'P', 'META_APP_ID': 'APP'}.items():
         monkeypatch.setenv(k, v)
     monkeypatch.delenv('META_IG_ID', raising=False)
     f = tmp_path / 'v.mp4'
-    f.write_bytes(b'x' * 5)
-    h = Http([Resp({'id': 'VID'})])
+    f.write_bytes(b'abcdefghij')
+    h = Http([Resp({'upload_session_id': 'S', 'video_id': 'VID', 'start_offset': '0', 'end_offset': '6'}),
+              Resp({'start_offset': '6', 'end_offset': '10'}),
+              Resp({'start_offset': '10', 'end_offset': '10'}),
+              Resp({'success': True})])
     assert meta.video_facebook(f, 'T', 'D', http=h, agendar_em=4070988000) == 'VID'
-    assert len(h.chamadas) == 1
-    _, url, kw = h.chamadas[0]
-    assert url == f'{meta.GRAPH_VIDEO}/P/videos' and 'source' in kw['files']
-    assert kw['data']['access_token'] == 'tk' and kw['data']['published'] == 'false'
-    assert kw['data']['scheduled_publish_time'] == '4070988000' and kw['data']['title'] == 'T'
+    fases = [c[2]['data']['upload_phase'] for c in h.chamadas]
+    assert fases == ['start', 'transfer', 'transfer', 'finish']
+    assert all(c[1] == f'{meta.GRAPH_VIDEO}/P/videos' and c[2]['data']['access_token'] == 'tk' for c in h.chamadas)
+    assert h.chamadas[0][2]['data']['file_size'] == '10'
+    assert h.chamadas[1][2]['files']['video_file_chunk'][1] == b'abcdef'
+    assert h.chamadas[2][2]['files']['video_file_chunk'][1] == b'ghij' and h.chamadas[2][2]['data']['start_offset'] == '6'
+    fim = h.chamadas[3][2]['data']
+    assert fim['published'] == 'false' and fim['scheduled_publish_time'] == '4070988000' and fim['title'] == 'T'
 
 
 def test_publicar_longo_passa_os_secrets_da_pagina():
