@@ -83,22 +83,19 @@ def reel_facebook(arquivo, descricao: str, cfg: dict | None = None, http=None) -
 
 def video_facebook(arquivo, titulo: str, descricao: str, cfg: dict | None = None, http=None,
                    agendar_em: int | None = None) -> str:
-    """Vídeo na Página. agendar_em (epoch UTC, de 10 min a 29 dias à frente) deixa o post agendado em vez de público."""
+    """Vídeo na Página. agendar_em (epoch UTC, de 10 min a 29 dias à frente) deixa o post agendado em vez de público.
+
+    Envio simples (campo `source` em graph-video, até 1 GB), com o token de Página. 21/12/2026: o envio retomável
+    (`/{app}/uploads` + `fbuploader_video_file_chunk`) foi recusado pela Página com o erro 1363019 ("problem uploading
+    your video file"): a sessão retomável pede token de usuário, e o motor só tem o token de Página."""
     cfg, http = cfg or _cfg_pagina(), _http(http)
-    tk = cfg['META_PAGE_TOKEN']
     arquivo = Path(arquivo)
-    tamanho = arquivo.stat().st_size
-    sess = _json(http.post(f"{GRAPH}/{cfg['META_APP_ID']}/uploads", timeout=60,
-                           data={'file_name': arquivo.name, 'file_length': str(tamanho), 'file_type': 'video/mp4',
-                                 'access_token': tk}))['id']
     with open(arquivo, 'rb') as f:
-        h = _json(http.post(f'{GRAPH}/{sess}', data=f, timeout=1800,
-                            headers={'Authorization': f'OAuth {tk}', 'file_offset': '0'}))['h']
-    r = _json(http.post(f"{GRAPH_VIDEO}/{cfg['META_PAGE_ID']}/videos", timeout=120,
-                        data={'access_token': tk, 'title': titulo, 'description': descricao,
-                              'fbuploader_video_file_chunk': h,
-                              **({'published': 'false', 'scheduled_publish_time': str(int(agendar_em))}
-                                 if agendar_em else {})}))
+        r = _json(http.post(f"{GRAPH_VIDEO}/{cfg['META_PAGE_ID']}/videos", timeout=1800,
+                            data={'access_token': cfg['META_PAGE_TOKEN'], 'title': titulo, 'description': descricao,
+                                  **({'published': 'false', 'scheduled_publish_time': str(int(agendar_em))}
+                                     if agendar_em else {})},
+                            files={'source': (arquivo.name, f, 'video/mp4')}))
     return r['id']
 
 

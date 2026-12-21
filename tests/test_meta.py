@@ -128,18 +128,20 @@ def test_homologacao_facebook_transfere_sem_finalizar(tmp_path):
 
 
 def test_longo_na_pagina_nao_exige_instagram(tmp_path, monkeypatch):
-    """20/12: sem META_IG_ID no ambiente (publicar_longo.yml), o vídeo na Página tem de sair mesmo assim."""
+    """20/12: sem META_IG_ID no ambiente (publicar_longo.yml), o vídeo na Página tem de sair mesmo assim.
+    21/12: envio simples com `source` e token de Página (o retomável foi recusado com 1363019)."""
     for k, v in {'META_PAGE_TOKEN': 'tk', 'META_PAGE_ID': 'P', 'META_APP_ID': 'APP'}.items():
         monkeypatch.setenv(k, v)
     monkeypatch.delenv('META_IG_ID', raising=False)
     f = tmp_path / 'v.mp4'
     f.write_bytes(b'x' * 5)
-    h = Http([Resp({'id': 'S'}), Resp({'h': 'H'}), Resp({'id': 'VID'})])
+    h = Http([Resp({'id': 'VID'})])
     assert meta.video_facebook(f, 'T', 'D', http=h, agendar_em=4070988000) == 'VID'
-    assert h.chamadas[0][1].endswith('/APP/uploads')
-    fim = h.chamadas[2]
-    assert fim[1].endswith('/P/videos') and fim[2]['data']['published'] == 'false'
-    assert fim[2]['data']['scheduled_publish_time'] == '4070988000'
+    assert len(h.chamadas) == 1
+    _, url, kw = h.chamadas[0]
+    assert url == f'{meta.GRAPH_VIDEO}/P/videos' and 'source' in kw['files']
+    assert kw['data']['access_token'] == 'tk' and kw['data']['published'] == 'false'
+    assert kw['data']['scheduled_publish_time'] == '4070988000' and kw['data']['title'] == 'T'
 
 
 def test_publicar_longo_passa_os_secrets_da_pagina():
