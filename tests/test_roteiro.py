@@ -524,3 +524,38 @@ def test_resposta_cortada_traz_o_texto_e_os_blocos_para_o_log():
 
 def test_texto_sem_laco_nao_acusa_repeticao():
     assert roteiro._maior_repeticao('uma história comprida sem laço nenhum, cada frase diferente da outra.') is None
+
+
+def test_licoes_das_reprovacoes_voltam_para_o_pedido():
+    """21/12: o que o revisor mais reprovou em outros episódios vai no pedido da escaleta e dos atos."""
+    import json as _json
+    import sqlite3 as _sql
+    from tronqueira import roteiro as R
+    con = _sql.connect(':memory:')
+    con.execute('CREATE TABLE script_versions (script_id TEXT, episode_id TEXT, gate_result TEXT, created_at TEXT)')
+
+    def rev(ep, ritmo, fatos=(), motivos=()):
+        g = {'erros': [], 'revisao': {'notas': {'gancho': 4, 'clareza': 4, 'conflito': 4, 'ritmo': ritmo,
+                                                'desfecho': 4, 'voz': 4},
+                                      'motivos': list(motivos),
+                                      'parecer': {'problemas': [{'criterio': 'ritmo', 'como_corrigir': f'enxugue {ep}'}],
+                                                  'fatos': [{'tipo': t} for t in fatos]}}}
+        con.execute('INSERT INTO script_versions VALUES (?,?,?,?)', (ep + '-R1', ep, _json.dumps(g), ep))
+
+    rev('EP-0001', 2, fatos=['contradiz'])
+    rev('EP-0002', 3, motivos=['repete a trama de EP-0001'])
+    rev('EP-0003', 5)
+    rev('EP-0009', 1)          # o próprio episódio não conta
+    licoes = R.licoes_recentes(con, 'EP-0009')
+    assert licoes[0].startswith('Fatos:') and 'em 1 das últimas 3' in licoes[0]
+    assert licoes[1].startswith('Trama:')
+    assert licoes[2].startswith('ritmo:') and 'em 2 das últimas 3' in licoes[2] and 'enxugue' in licoes[2]
+    assert not any(l.startswith('gancho') for l in licoes)
+    d = {'pauta_id': 'X', 'categoria': 'Lenda popular'}
+    _, u = R.pedido_escaleta(d, 'Origem', 'Pergunta', 7, licoes)
+    assert _json.loads(u)['licoes_dos_roteiros_anteriores'] == licoes
+    _, u1 = R.pedido_ato(d, {}, 1, 7, licoes=licoes)
+    _, u2 = R.pedido_ato(d, {}, 2, 7, licoes=licoes)
+    assert 'licoes_dos_roteiros_anteriores' in u1 and u1.split('"tarefa"')[0] == u2.split('"tarefa"')[0]
+    _, u0 = R.pedido_ato(d, {}, 1, 7)
+    assert 'licoes_dos_roteiros_anteriores' not in u0
