@@ -9,6 +9,10 @@ Roda no motor duas vezes por dia e faz no máximo uma coisa de cada tipo por exe
    produzir.yml com a próxima pauta da fila (data/fila_longos.json) que nunca virou episódio. Pauta que já gerou um
    episódio, mesmo reprovado, não volta sozinha: a reprovação dupla do EP-0014 (07 e 09/12) mostra que repetir às cegas
    só gasta. Esgotada a fila, usa as pautas com parecer que nunca foram usadas, alternando a linha editorial.
+3. Cortes extras (21/12/2026): numa execução que não dispara produção, manda um episódio VALIDADO que nunca passou
+   pelos cortes extras para cortes_extras_lote.yml (decisão de 05/12: cerca de 3 cortes a mais por longo). Desde a
+   mudança para o motor (13/12) nenhum episódio tinha recebido os extras, e o EP-0031 saiu com 1 corte só. O teto
+   por vídeo e o do mês continuam valendo dentro do produzir.py.
 Não produz se já houver tarefa do grupo "estado" rodando ou na fila (uma execução pendente nova cancelaria a anterior).
 Teto, saldo e portões continuam no produzir.py: aqui só se decide o quê e quando.
 
@@ -156,6 +160,16 @@ def producoes_hoje(con, agora: datetime) -> int:
         return 0
 
 
+def sem_cortes_extras(con) -> list:
+    """Episódios VALIDADOS que nunca pediram os cortes extras, do mais novo ao mais antigo."""
+    try:
+        feitos = {r[0].split(':')[0] for r in con.execute("SELECT op_id FROM operations WHERE op_id LIKE '%:cortes:extras%'")}
+    except sqlite3.OperationalError:          # banco sem a tabela de operações (testes antigos)
+        return []
+    return [r[0] for r in con.execute("SELECT episode_id FROM episodes WHERE state='VALIDADO' ORDER BY episode_id DESC")
+            if r[0] not in feitos]
+
+
 def ritmo_duplo(agora: datetime) -> bool:
     return RITMO_DUPLO[0] <= agora.astimezone(BRT).date() <= RITMO_DUPLO[1]
 
@@ -180,6 +194,12 @@ def decidir(con, calendario: list, fila: list, agora: datetime, producao_ocupada
                      {'acao': 'sem_pauta', 'motivo': 'nenhuma pauta com parecer sobrando'})
     else:
         acoes.append({'acao': 'nada', 'motivo': f'estoque em dia ({ESTOQUE} ou mais longos à frente)'})
+    if not producao_ocupada and not any(a['acao'] == 'produzir' for a in acoes):
+        faltam = sem_cortes_extras(con)
+        if faltam:
+            # gira a escolha a cada execução: um episódio que falhe não trava os outros
+            vez = agora.toordinal() * 4 + agora.hour // 6
+            acoes.append({'acao': 'cortes_extras', 'episodio': faltam[vez % len(faltam)]})
     return {'agora': agora.isoformat(), 'acoes': acoes}
 
 
@@ -203,7 +223,10 @@ def executar(repo: str, acoes: list) -> None:
         elif a['acao'] == 'produzir':
             _gh('-X', 'POST', f'repos/{repo}/actions/workflows/produzir.yml/dispatches', '-f', 'ref=main',
                 '-f', f"inputs[pauta]={a['pauta']}", '-f', f'inputs[minutos]={MINUTOS}')
-        print('disparado:' if a['acao'] in ('publicar', 'produzir') else 'sem disparo:', json.dumps(a, ensure_ascii=False))
+        elif a['acao'] == 'cortes_extras':
+            _gh('-X', 'POST', f'repos/{repo}/actions/workflows/cortes_extras_lote.yml/dispatches', '-f', 'ref=main',
+                '-f', f"inputs[episodios]={a['episodio']}")
+        print('disparado:' if a['acao'] in ('publicar', 'produzir', 'cortes_extras') else 'sem disparo:', json.dumps(a, ensure_ascii=False))
     if any(a['acao'] == 'sem_pauta' for a in acoes):
         raise SystemExit('a fila de pautas acabou: o longo diário parou (o alerta do motor abre a issue)')
 

@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  actions: write             # disparar produzir.yml e publicar_longo.yml no próprio motor
+  actions: write             # disparar produzir.yml, publicar_longo.yml e cortes_extras_lote.yml no próprio motor
 concurrency:
   group: longo-diario
   cancel-in-progress: false
