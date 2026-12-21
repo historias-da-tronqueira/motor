@@ -1,0 +1,142 @@
+"""Coleta as métricas do Instagram e da Página do Facebook direto na Meta e grava no banco do aprendizado.
+
+Até 21/12/2026 essa coleta dependia de uma tarefa agendada do Claude, que falhou em 20/12 por limite de uso: o
+aprendizado ficou sem dado novo das redes desde 18/12. Agora roda no motor, junto das métricas do YouTube, sem sessão
+do Claude. Só leitura. Métrica que o token não puder ler fica fora do registro (nunca vira zero).
+
+    coletar_meta.py --banco estado/tronqueira.db [--dias 30] [--dia AAAA-MM-DD]
+"""
+import argparse
+import os
+import sqlite3
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(RAIZ))
+from tronqueira import aprendizado, meta  # noqa: E402
+
+BRT = timezone(timedelta(hours=-3))
+IG_METRICAS = {'views': 'views', 'reach': 'alcance', 'shares': 'compartilhamentos', 'saved': 'salvamentos',
+               'ig_reels_avg_watch_time': 'tempo_medio_s'}
+FB_METRICAS = {'blue_reels_play_count': 'views', 'post_impressions_unique': 'alcance',
+               'post_video_avg_time_watched': 'tempo_medio_s'}
+MAX_PAGINAS = 6
+
+
+def _data(s: str) -> datetime:
+    return datetime.strptime(s, '%Y-%m-%dT%H:%M:%S%z')
+
+
+def _paginas(http, url: str, params: dict, desde: datetime, campo: str) -> list:
+    """Itens publicados desde `desde` (a Meta devolve do mais novo ao mais antigo)."""
+    itens = []
+    for _ in range(MAX_PAGINAS):
+        r = meta._json(http.get(url, params=params, timeout=60))
+        for i in r.get('data', []):
+            if _data(i[campo]) < desde:
+                return itens
+            itens.append(i)
+        depois = ((r.get('paging') or {}).get('cursors') or {}).get('after')
+        if not depois or not (r.get('paging') or {}).get('next'):
+            break
+        params = {**params, 'after': depois}
+    return itens
+
+
+def _insights(http, url: str, metricas: dict, tk: str, erros: list) -> dict:
+    """Uma métrica recusada derruba a chamada inteira na Meta: tenta todas juntas e, se falhar, uma a uma."""
+    def ler(nomes):
+        r = meta._json(http.get(url, params={'metric': ','.join(nomes), 'access_token': tk}, timeout=60))
+        fora = {}
+        for m in r.get('data', []):
+            v = (m.get('values') or [{}])[0].get('value')
+            if m.get('name') in metricas and isinstance(v, (int, float)):
+                campo = metricas[m['name']]
+                fora[campo] = round(v / 1000, 2) if campo == 'tempo_medio_s' else v
+        return fora
+    try:
+        return ler(list(metricas))
+    except meta.ErroMeta:
+        junto = {}
+        for nome in metricas:
+            try:
+                junto.update(ler([nome]))
+            except meta.ErroMeta as e:
+                erros.append(f'{nome}: {str(e)[:160]}')
+        return junto
+
+
+def _sem_vazio(d: dict) -> dict:
+    return {k: v for k, v in d.items() if v is not None}
+
+
+def instagram(cfg: dict, http, desde: datetime, erros: list) -> list:
+    tk = cfg['META_PAGE_TOKEN']
+    midias = _paginas(http, f"{meta.GRAPH}/{cfg['META_IG_ID']}/media",
+                      {'fields': 'id,caption,media_product_type,timestamp,like_count,comments_count', 'limit': 50,
+                       'access_token': tk}, desde, 'timestamp')
+    fora = []
+    for m in midias:
+        if m.get('media_product_type') != 'REELS':
+            continue
+        fora.append(_sem_vazio({'plataforma': 'instagram', 'post_id': m['id'], 'publicado_em': m['timestamp'],
+                                'texto': (m.get('caption') or '')[:200], 'formato': 'reel',
+                                'curtidas': m.get('like_count'), 'comentarios': m.get('comments_count'),
+                                **_insights(http, f"{meta.GRAPH}/{m['id']}/insights", IG_METRICAS, tk, erros)}))
+    return fora
+
+
+def facebook(cfg: dict, http, desde: datetime, erros: list) -> list:
+    tk = cfg['META_PAGE_TOKEN']
+    reels = _paginas(http, f"{meta.GRAPH}/{cfg['META_PAGE_ID']}/video_reels",
+                     {'fields': 'id,description,created_time,post_id', 'limit': 50, 'access_token': tk}, desde,
+                     'created_time')
+    fora = []
+    for r in reels:
+        # o mesmo id que a coleta antiga usava (<página>_<post>): a série do post continua numa linha só
+        pid = str(r.get('post_id') or r['id'])
+        if r.get('post_id') and '_' not in pid:
+            pid = f"{cfg['META_PAGE_ID']}_{pid}"
+        fora.append(_sem_vazio({'plataforma': 'facebook', 'post_id': pid, 'publicado_em': r['created_time'],
+                                'texto': (r.get('description') or '')[:200], 'formato': 'reel',
+                                **_insights(http, f"{meta.GRAPH}/{r['id']}/video_insights", FB_METRICAS, tk, erros)}))
+    return fora
+
+
+def coletar(con, cfg: dict, http, agora: datetime, dias: int = 30, dia: str = '') -> dict:
+    desde, erros, rel = agora - timedelta(days=dias), [], {}
+    registros = []
+    for nome, f in (('instagram', instagram), ('facebook', facebook)):
+        try:
+            r = f(cfg, http, desde, erros)
+        except meta.ErroMeta as e:          # uma rede recusada não derruba a outra
+            erros.append(f'{nome}: {str(e)[:200]}')
+            r = []
+        # sem nenhuma medida, o registro só apagaria uma fotografia melhor do mesmo dia
+        r = [x for x in r if any(x.get(c) is not None for c in aprendizado.CAMPOS_REDES)]
+        rel[nome] = {'posts': len(r), 'com_views': sum('views' in x for x in r)}
+        registros += r
+    aprendizado.importar(con, registros, dia or agora.astimezone(BRT).date().isoformat())
+    return {**rel, 'recusas': sorted(set(erros))[:8]}
+
+
+def main():
+    a = argparse.ArgumentParser()
+    a.add_argument('--banco', required=True)
+    a.add_argument('--dias', type=int, default=30)
+    a.add_argument('--dia', default='')
+    args = a.parse_args()
+    cfg = {k: os.environ.get(k, '') for k in ('META_PAGE_TOKEN', 'META_PAGE_ID', 'META_IG_ID')}
+    if not all(cfg.values()):
+        print('coleta da Meta sem credenciais: nada lido')
+        return 1
+    rel = coletar(sqlite3.connect(args.banco), cfg, meta._http(None), datetime.now(timezone.utc), args.dias, args.dia)
+    texto = str(rel)
+    print(texto.replace(cfg['META_PAGE_TOKEN'], '***'))
+    return 0 if rel['instagram']['posts'] or rel['facebook']['posts'] else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

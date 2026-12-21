@@ -13,6 +13,9 @@ Roda no motor duas vezes por dia e faz no máximo uma coisa de cada tipo por exe
    pelos cortes extras para cortes_extras_lote.yml (decisão de 05/12: cerca de 3 cortes a mais por longo). Desde a
    mudança para o motor (13/12) nenhum episódio tinha recebido os extras, e o EP-0031 saiu com 1 corte só. O teto
    por vídeo e o do mês continuam valendo dentro do produzir.py.
+4. Retomar (21/12/2026): episódio com roteiro pago que parou nas imagens ou no render volta antes de qualquer pauta
+   nova. O EP-0032 parou porque o projeto do Gemini bateu o teto de gasto do fornecedor: sem a retomada, cada dia
+   abriria outro episódio, pagaria o roteiro e pararia no mesmo lugar. Retomar não repete o que já foi pago.
 Não produz se já houver tarefa do grupo "estado" rodando ou na fila (uma execução pendente nova cancelaria a anterior).
 Teto, saldo e portões continuam no produzir.py: aqui só se decide o quê e quando.
 
@@ -170,6 +173,29 @@ def sem_cortes_extras(con) -> list:
             if r[0] not in feitos]
 
 
+RETOMAR_DIAS = 12          # passa da virada do mês, quando o teto mensal do fornecedor zera
+RETOMAR_FALHAS = 3         # episódio que falhou nas imagens mais vezes que isto espera decisão
+
+
+def para_retomar(con, agora: datetime) -> str | None:
+    """O episódio mais antigo que parou depois do roteiro pago: em MIDIA ou RENDER (a execução caiu), ou em FALHA por
+    falta de imagem."""
+    desde = (agora.astimezone(timezone.utc) - timedelta(days=RETOMAR_DIAS)).strftime('%Y-%m-%d %H:%M:%S')
+    try:
+        linhas = con.execute("SELECT episode_id, state FROM episodes WHERE state IN ('MIDIA','RENDER','FALHA') "
+                             'AND created_at >= ? ORDER BY episode_id', (desde,)).fetchall()
+        for ep, estado in linhas:
+            falhas = [r[0] or '' for r in con.execute(
+                "SELECT reason FROM episode_events WHERE episode_id = ? AND to_state = 'FALHA' ORDER BY id", (ep,))]
+            if estado == 'FALHA' and not (falhas and falhas[-1].startswith('faltaram imagens')):
+                continue
+            if len(falhas) < RETOMAR_FALHAS:
+                return ep
+    except sqlite3.OperationalError:          # banco sem as tabelas (testes antigos)
+        pass
+    return None
+
+
 def ritmo_duplo(agora: datetime) -> bool:
     return RITMO_DUPLO[0] <= agora.astimezone(BRT).date() <= RITMO_DUPLO[1]
 
@@ -186,6 +212,8 @@ def decidir(con, calendario: list, fila: list, agora: datetime, producao_ocupada
     feitas = producoes_hoje(con, agora)
     if producao_ocupada:
         acoes.append({'acao': 'esperar', 'motivo': 'já há tarefa do estado rodando ou na fila'})
+    elif retomar := para_retomar(con, agora):
+        acoes.append({'acao': 'retomar', 'episodio': retomar})
     elif feitas >= MAX_PRODUCOES_DIA:
         acoes.append({'acao': 'nada', 'motivo': f'já houve {feitas} produções hoje (máximo {MAX_PRODUCOES_DIA})'})
     elif a_frente < ESTOQUE or ritmo_duplo(agora):
@@ -194,7 +222,7 @@ def decidir(con, calendario: list, fila: list, agora: datetime, producao_ocupada
                      {'acao': 'sem_pauta', 'motivo': 'nenhuma pauta com parecer sobrando'})
     else:
         acoes.append({'acao': 'nada', 'motivo': f'estoque em dia ({ESTOQUE} ou mais longos à frente)'})
-    if not producao_ocupada and not any(a['acao'] == 'produzir' for a in acoes):
+    if not producao_ocupada and not any(a['acao'] in ('produzir', 'retomar') for a in acoes):
         faltam = sem_cortes_extras(con)
         if faltam:
             # gira a escolha a cada execução: um episódio que falhe não trava os outros
@@ -223,10 +251,13 @@ def executar(repo: str, acoes: list) -> None:
         elif a['acao'] == 'produzir':
             _gh('-X', 'POST', f'repos/{repo}/actions/workflows/produzir.yml/dispatches', '-f', 'ref=main',
                 '-f', f"inputs[pauta]={a['pauta']}", '-f', f'inputs[minutos]={MINUTOS}')
+        elif a['acao'] == 'retomar':
+            _gh('-X', 'POST', f'repos/{repo}/actions/workflows/produzir.yml/dispatches', '-f', 'ref=main',
+                '-f', f"inputs[episodio]={a['episodio']}", '-f', f'inputs[minutos]={MINUTOS}')
         elif a['acao'] == 'cortes_extras':
             _gh('-X', 'POST', f'repos/{repo}/actions/workflows/cortes_extras_lote.yml/dispatches', '-f', 'ref=main',
                 '-f', f"inputs[episodios]={a['episodio']}")
-        print('disparado:' if a['acao'] in ('publicar', 'produzir', 'cortes_extras') else 'sem disparo:', json.dumps(a, ensure_ascii=False))
+        print('disparado:' if a['acao'] in ('publicar', 'produzir', 'retomar', 'cortes_extras') else 'sem disparo:', json.dumps(a, ensure_ascii=False))
     if any(a['acao'] == 'sem_pauta' for a in acoes):
         raise SystemExit('a fila de pautas acabou: o longo diário parou (o alerta do motor abre a issue)')
 
