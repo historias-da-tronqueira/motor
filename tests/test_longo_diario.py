@@ -212,3 +212,30 @@ def test_so_facebook_agenda_na_pagina_sem_mexer_na_data_do_youtube(tmp_path):
 def test_workflow_do_longo_tem_a_via_so_facebook():
     wf = (RAIZ / '.github' / 'workflows' / 'publicar_longo.yml').read_text()
     assert 'so_facebook:' in wf and '--so-facebook' in wf
+
+
+def _banco_ops(episodios, ops=()):
+    con = _banco(episodios)
+    con.execute('CREATE TABLE operations (op_id TEXT)')
+    con.executemany('INSERT INTO operations VALUES (?)', [(o,) for o in ops])
+    return con
+
+
+def test_sem_producao_manda_os_cortes_extras_de_quem_nunca_teve():
+    """21/12/2026: desde 13/12 nenhum episódio recebia os cortes extras."""
+    cal = CAL + [{'episodio': 'EP-0021', 'data': '2027-01-05'}, {'episodio': 'EP-0022', 'data': '2027-01-06'},
+                 {'episodio': 'EP-0018', 'data': '2027-01-04'}]
+    con = _banco_ops([('EP-0021', 'VALIDADO', 'E27'), ('EP-0022', 'VALIDADO', 'F10'), ('EP-0018', 'VALIDADO', 'E41')],
+                     ['EP-0018:cortes:extras:v2', 'EP-0021:cortes:t1'])
+    agora = datetime(2027, 1, 2, 14, 13, tzinfo=timezone.utc)
+    r = ld.decidir(con, cal, FILA, agora, False)
+    extras = [a for a in r['acoes'] if a['acao'] == 'cortes_extras']
+    assert len(extras) == 1 and extras[0]['episodio'] in ('EP-0021', 'EP-0022')
+    assert ld.sem_cortes_extras(con) == ['EP-0022', 'EP-0021']
+
+
+def test_cortes_extras_nao_entram_com_producao_disparada_ou_ocupada():
+    con = _banco_ops([('EP-0014', 'FALHA', 'E43'), ('EP-0021', 'VALIDADO', 'F10')])
+    cal = CAL + [{'episodio': 'EP-0021', 'data': '2026-12-10'}]
+    assert 'cortes_extras' not in [a['acao'] for a in ld.decidir(con, cal, FILA, MANHA, False)['acoes']]
+    assert 'cortes_extras' not in [a['acao'] for a in ld.decidir(con, cal, FILA, MANHA, True)['acoes']]
