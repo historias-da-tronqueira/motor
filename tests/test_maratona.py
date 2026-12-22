@@ -41,25 +41,34 @@ class YT:
             raise RuntimeError('miniatura')
 
 
-def _baixar(ma, nome, tmp):
-    p = Path(tmp) / nome
-    p.write_text(json.dumps({'titulo': 'T', 'descricao': 'D', 'tags': [], 'episodios': ['EP-0001']}))
-    return p
+def _montar(eps, saida, baixados):
+    (saida / 'capitulos.txt').write_text('0:00:00 A\n')
+    (saida / 'maratona.mp4').write_bytes(b'x')
+
+
+def _dados(tmp_path):
+    d = tmp_path / 'MA-0001'
+    d.mkdir()
+    (d / 'metadados.json').write_text(json.dumps({'titulo': 'T', 'descricao': 'D\n{capitulos}', 'tags': [],
+                                                  'episodios': ['EP-0001']}))
+    (d / 'thumbnail_1.jpg').write_bytes(b'x')
+    return tmp_path
 
 
 def test_envia_uma_vez_agendada_e_com_rotulo_mesmo_se_a_miniatura_falhar(tmp_path):
     p, reg = _mod('publicar_maratona'), tmp_path / 'm.json'
-    yt = YT(miniatura_falha=True)
+    yt, dados = YT(miniatura_falha=True), _dados(tmp_path)
     with pytest.raises(RuntimeError):
-        p.publicar('MA-0001', '2026-12-26T00:00:00Z', reg, yt, _baixar, lambda tk, t: None)
+        p.publicar('MA-0001', '2026-12-26T00:00:00Z', reg, yt, _montar, lambda tk, t: None, dados)
     st = yt.envios[0]['status']
     assert st['publishAt'] == '2026-12-26T00:00:00Z' and st['privacyStatus'] == 'private' and st['containsSyntheticMedia']
+    assert yt.envios[0]['snippet']['description'] == 'D\n0:00:00 A'
     with pytest.raises(SystemExit):
-        p.publicar('MA-0001', '2026-12-26T00:00:00Z', reg, yt, _baixar, lambda tk, t: None)
+        p.publicar('MA-0001', '2026-12-26T00:00:00Z', reg, yt, _montar, lambda tk, t: None, dados)
     assert len(yt.envios) == 1
 
 
 def test_recusa_entrada_invalida(tmp_path):
     p = _mod('publicar_maratona')
     with pytest.raises(SystemExit):
-        p.publicar('EP-0001', 'amanhã', tmp_path / 'm.json', YT(), _baixar, lambda tk, t: None)
+        p.publicar('EP-0001', 'amanhã', tmp_path / 'm.json', YT(), _montar, lambda tk, t: None)
