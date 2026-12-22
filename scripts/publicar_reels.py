@@ -79,10 +79,10 @@ def redes_do_item(item: dict) -> tuple:
     return REDES if not pedidas else tuple(r for r in REDES if r in pedidas)
 
 
-def carregar_agenda(caminhos: list) -> list:
+def carregar_agenda(caminhos: list, reservas: list | None = None) -> list:
     """Junta as filas, sem repetir corte (episódio + número). Do plano automático entram só os Shorts já enviados ao
     YouTube, com vaga: é o que vai ao ar no canal. Item de reposição conta à parte do corte original. Arquivo que
-    falta ou vem quebrado é ignorado."""
+    falta ou vem quebrado é ignorado. Quem perde a vaga para outra peça vai para a lista `reservas`, quando ela é dada."""
     vistos, vagas, saida = set(), set(), []
     for c in caminhos:
         try:
@@ -104,6 +104,8 @@ def carregar_agenda(caminhos: list) -> list:
                 # Uma peça por vaga (2 por dia, regra do canal): o plano do YouTube vem primeiro e ganha a vaga; a
                 # agenda manual só preenche vaga vazia. O corte que perde a vaga fica de reserva para outro dia.
                 print(f"vaga {vaga[0]} {vaga[1]} já ocupada: {i.get('episodio')} corte {i.get('n')} fica de reserva")
+                if reservas is not None:
+                    reservas.append({**i, 'dia': vaga[0], 'hora': vaga[1]})
                 continue
             vistos.add(k)
             vagas.add(vaga)
@@ -114,6 +116,62 @@ def carregar_agenda(caminhos: list) -> list:
 def vencidos(agenda: list, agora: datetime) -> list:
     """Itens da agenda cujo horário nas redes já chegou e não passou da janela."""
     return [i for i in agenda if quando(i) <= agora <= quando(i) + JANELA]
+
+
+VAGAS = ('12:00', '18:00')
+REPOR_DIAS = 30      # do plano do YouTube, só volta o corte do último mês; a agenda manual não tem esse limite
+
+
+def vaga_atual(agora: datetime):
+    """(dia, hora) da vaga em curso, ou None fora das janelas."""
+    local = agora.astimezone(BRT)
+    for d in (local, local - timedelta(days=1)):
+        for h in reversed(VAGAS):
+            v = {'dia': d.strftime('%Y-%m-%d'), 'hora': h}
+            if quando(v) <= agora <= quando(v) + JANELA:
+                return v['dia'], h
+    return None
+
+
+def escolher_reposicao(con, candidatos: list, agora: datetime, publicados: dict, no_registro: set, feitos: list) -> list:
+    """Cortes atrasados para a vaga em curso, um por rede, só onde a vaga ficou livre (22/12/2026).
+
+    O plano do YouTube ocupa quase todas as vagas, muitas com corte que a rede já tem; o que perdia a vaga ou falhava
+    não voltava mais. Só entra corte cuja data aprovada já passou, e só se a conta foi lida (lista vazia pode ser falha
+    de leitura, e aí não se publica às cegas)."""
+    vaga = vaga_atual(agora)
+    if not vaga:
+        return []
+    inicio = quando({'dia': vaga[0], 'hora': vaga[1]})
+    escolhidos = {}
+    for rede in REDES:
+        if not publicados.get(rede):
+            continue
+        prefixo = f'{rede}_reel_'
+        if any(ch.startswith(prefixo) and st != 'já publicado' for _, ch, st in feitos):
+            continue          # a vaga já foi usada (ou tentada) nesta execução
+        usada = [e for e, x in con.execute("SELECT em, id_externo FROM publicacoes_redes WHERE item LIKE ? AND "
+                                           "status IN ('ok', 'resultado_incerto')", (prefixo + '%',))
+                 if not str(x or '').startswith('já publicado') and e and datetime.fromisoformat(e) >= inicio]
+        if usada:
+            continue
+        for it in sorted(candidatos, key=lambda i: (i['dia'], i['hora'])):
+            q = quando(it)
+            if q >= inicio or rede not in redes_do_item(it):
+                continue
+            if not it.get('reposicao') and (agora - q > timedelta(days=REPOR_DIAS)
+                                            or (it['episodio'], int(it['n']), rede) in no_registro):
+                continue
+            st = _estado(con, it['episodio'], f"{prefixo}{it['n']}")
+            if st and (st[0] in ('ok', 'resultado_incerto', 'enviando') or (st[1] or 0) >= MAX_TENTATIVAS):
+                continue
+            if ja_saiu(publicados, rede, it):
+                continue
+            k = (it['episodio'], int(it['n']))
+            novo = escolhidos.setdefault(k, {**it, 'dia': vaga[0], 'hora': vaga[1], 'redes': []})
+            novo['redes'].append(rede)
+            break
+    return list(escolhidos.values())
 
 
 def _estado(con, ep, chave):
@@ -135,12 +193,12 @@ def ja_publicados(cfg: dict, http) -> dict:
     """{'ig': [legendas normalizadas], 'fb': [...]} das últimas publicações das contas (o que saiu por qualquer via)."""
     tk = cfg['META_PAGE_TOKEN']
     ig = meta._json(http.get(f"{meta.GRAPH}/{cfg['META_IG_ID']}/media", timeout=60,
-                             params={'fields': 'id,caption,timestamp', 'limit': 50, 'access_token': tk}))
+                             params={'fields': 'id,caption,timestamp', 'limit': 100, 'access_token': tk}))
     fb = []
     for borda, campo in (('video_reels', 'description'), ('videos', 'description')):
         try:
             r = meta._json(http.get(f"{meta.GRAPH}/{cfg['META_PAGE_ID']}/{borda}", timeout=60,
-                                    params={'fields': f'id,{campo}', 'limit': 50, 'access_token': tk}))
+                                    params={'fields': f'id,{campo}', 'limit': 100, 'access_token': tk}))
             fb += [_norm(x.get(campo)) for x in r.get('data', [])]
         except meta.ErroMeta:
             continue
@@ -248,13 +306,14 @@ def _story(con, it: dict, st, cfg: dict, http, envio, baixar, pasta: Path, confe
 
 def publicar(con, agenda: list, agora: datetime, cfg: dict, http=None, envio=meta, conferir=False,
              hashtags=hashtags_do_longo, baixar=baixar_corte, registro=None, ler_conta=True, reserva=None,
-             stories=True) -> list:
+             stories=True, candidatos=None) -> list:
     """[(episodio, item, status)] do que foi feito (ou seria feito, com conferir=True).
 
     reserva: segunda via (Windsor) usada só quando a primeira falha num post. Antes de usá-la, a conta é lida de novo,
     para não repetir um post que a primeira via chegou a publicar apesar do erro.
     stories: cada Reel que este publicador põe no Instagram é repetido nos stories logo depois (pedido do titular
-    em 15/12). Só vale para o envio direto pela Meta, que sabe fazer story."""
+    em 15/12). Só vale para o envio direto pela Meta, que sabe fazer story.
+    candidatos: cortes atrasados que podem ocupar a vaga que ficar livre (ver escolher_reposicao)."""
     http = meta._http(http)
     stories = stories and hasattr(envio, 'story_instagram') and not getattr(envio, 'usa_url', False)
     no_registro = publicados_no_registro(registro) if registro else set()
@@ -270,9 +329,10 @@ def publicar(con, agenda: list, agora: datetime, cfg: dict, http=None, envio=met
                         stories_pendentes.append((it, st_story))
                 continue
             pendentes.append((it, rede, chave, st))
-    if not pendentes and not stories_pendentes:
+    repor = bool(candidatos) and ler_conta and vaga_atual(agora) is not None
+    if not pendentes and not stories_pendentes and not repor:
         return []
-    publicados = ja_publicados(cfg, http) if ler_conta and pendentes else {}
+    publicados = ja_publicados(cfg, http) if ler_conta and (pendentes or repor) else {}
     feitos, pasta, tags = [], Path(tempfile.mkdtemp()), {}
     for it, rede, chave, st in pendentes:
         ep, q = it['episodio'], quando(it)
@@ -326,6 +386,13 @@ def publicar(con, agenda: list, agora: datetime, cfg: dict, http=None, envio=met
     # os stories vêm depois de todos os Reels, para um story lento ou com erro nunca atrasar um Reel
     for it, st in stories_pendentes:
         feitos.append(_story(con, it, st, cfg, http, envio, baixar, pasta, conferir))
+    if repor:
+        extra = escolher_reposicao(con, candidatos, agora, publicados, no_registro, feitos)
+        if extra:
+            print('vaga livre, entra reposição: ' + '; '.join(
+                f"{i['episodio']} corte {i['n']} ({', '.join(i['redes'])})" for i in extra))
+            feitos += publicar(con, extra, agora, cfg, http, envio=envio, conferir=conferir, hashtags=hashtags,
+                               baixar=baixar, registro=registro, ler_conta=ler_conta, reserva=reserva, stories=stories)
     return feitos
 
 
@@ -389,14 +456,16 @@ def main():
         return 1
     con = sqlite3.connect(args.banco)
     preparar(con)
-    agenda = carregar_agenda(args.agenda)
+    sem_vaga = []
+    agenda = carregar_agenda(args.agenda, sem_vaga)
     print(f'{len(agenda)} cortes na fila (plano do YouTube + agenda manual)')
     reserva = None
     if envio is meta and os.environ.get('WINDSOR_API_KEY'):
         from tronqueira import windsor
         reserva = windsor.Envio()          # só entra se a Meta recusar um post
     feitos = publicar(con, agenda, agora, cfg, http, envio=envio, conferir=args.conferir, registro=args.registro,
-                      ler_conta=ler_conta, reserva=reserva, stories=not args.sem_stories)
+                      ler_conta=ler_conta, reserva=reserva, stories=not args.sem_stories,
+                      candidatos=agenda + sem_vaga)
     for f in feitos:
         print(*f)
     if not feitos:

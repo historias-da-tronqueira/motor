@@ -425,3 +425,58 @@ def test_story_no_instagram_usa_o_mesmo_envio_com_rotulo_e_sem_legenda(tmp_path)
     assert campos['media_type'] == 'STORIES' and campos['is_ai_generated'] == 'true'
     assert campos['upload_type'] == 'resumable' and 'caption' not in campos
     assert h.posts[1][1] == b'abc' and h.posts[2][1]['creation_id'] == 'C1'
+
+
+ATRASADO = {'episodio': 'EP-0016', 'n': 1, 'arquivo': 'corte_1.mp4', 'dia': '2026-12-08', 'hora': '12:00',
+            'titulo': 'Voltou à encruzilhada #shorts', 'reposicao': True, 'redes': ['ig', 'fb']}
+NA_CONTA = 'Ela jogou o manto e ouviu: isso não mata a fome de ninguém. A história completa'
+
+
+def _repor(con, http, envio, candidatos, agora=AS_18H10, agenda=(ITEM,)):
+    return pr.publicar(con, list(agenda), agora, CFG, http, envio=envio, hashtags=lambda ep: ['#A', '#B', '#C'],
+                       baixar=lambda it, pasta: pasta / 'c.mp4', candidatos=list(candidatos))
+
+
+def test_vaga_com_corte_que_a_rede_ja_tem_vai_para_a_reposicao():
+    con, envio = _con(), Envio()
+    http = Http(legendas_ig=[NA_CONTA], legendas_fb=[NA_CONTA])
+    _repor(con, http, envio, [ITEM, ATRASADO])
+    assert [(r, t.split('.')[0]) for r, t in envio.chamadas] == [('ig', 'Voltou à encruzilhada'),
+                                                               ('fb', 'Voltou à encruzilhada')]
+    _repor(con, http, envio, [ITEM, ATRASADO, {**ATRASADO, 'episodio': 'EP-0018', 'titulo': 'Outro corte'}])
+    assert len(envio.chamadas) == 2          # a vaga já foi usada: nada de terceira peça
+
+
+def test_reposicao_nao_entra_quando_a_vaga_tem_peca_nova_nem_antes_da_data():
+    envio = Envio()
+    _repor(_con(), Http(['outra'], ['outra']), envio, [ITEM, ATRASADO])
+    assert len(envio.chamadas) == 2 and all('manto' in t for _, t in envio.chamadas)
+    envio = Envio()
+    _repor(_con(), Http([NA_CONTA], [NA_CONTA]), envio, [{**ATRASADO, 'dia': '2026-12-20'}])
+    assert envio.chamadas == []
+
+
+def test_reposicao_so_na_rede_livre_e_nunca_com_conta_ilegivel():
+    envio = Envio()
+    _repor(_con(), Http([NA_CONTA], ['outra']), envio, [ATRASADO])
+    assert [(r, t.split(' ')[0]) for r, t in envio.chamadas] == [('fb', 'Ela'), ('ig', 'Voltou')]
+    envio = Envio()
+    _repor(_con(), Http([NA_CONTA], []), envio, [ATRASADO], agenda=())
+    assert [r for r, _ in envio.chamadas] == ['ig']
+
+
+def test_reposicao_nao_repete_o_que_a_conta_ja_tem_nem_corte_velho_do_plano():
+    envio = Envio()
+    velho = {**ITEM, 'episodio': 'EP-0001', 'titulo': 'Muito antigo', 'dia': '2026-11-01'}
+    tem = Http([NA_CONTA, 'Voltou à encruzilhada. A história'], [NA_CONTA, 'Voltou à encruzilhada. A história'])
+    _repor(_con(), tem, envio, [ATRASADO, velho])
+    assert envio.chamadas == []
+
+
+def test_fila_devolve_quem_perdeu_a_vaga(tmp_path):
+    import json
+    a, b, sobra = tmp_path / 'a.json', tmp_path / 'b.json', []
+    a.write_text(json.dumps([{**ITEM, 'enviado': True}]))
+    b.write_text(json.dumps([{**ATRASADO, 'dia': ITEM['dia'], 'hora': ITEM['hora']}]))
+    assert len(pr.carregar_agenda([str(a), str(b)], sobra)) == 1
+    assert [i['episodio'] for i in sobra] == ['EP-0016']
