@@ -34,7 +34,8 @@ from .db import agora
 REVISOR = 'gemini-3.5-flash-lite'
 ROTEIRISTA = 'claude-sonnet-5-5'
 CRITERIOS = {
-    'gancho': 'os primeiros 20 segundos prendem: começam no momento mais forte e deixam uma pergunta no ar',
+    'gancho': 'o primeiro minuto prende: começa no momento mais forte, deixa uma pergunta no ar e, até o bloco 3, mostra o '
+              'que o protagonista quer e quem ou o que está no caminho, sem apresentar a história nem descrever época',
     'clareza': 'quem assiste entende quem é quem, onde e quando, sem se perder; nada de nome solto sem apresentação',
     'conflito': 'há desejo, obstáculo e pelo menos uma virada que muda o rumo; a tensão cresce até o clímax',
     'ritmo': 'cada bloco faz a história andar; sem explicação enciclopédica, repetição ou lista de atributos',

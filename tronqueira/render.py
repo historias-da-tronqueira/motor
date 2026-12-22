@@ -31,6 +31,9 @@ FUSAO_AMBIENTE_S = 1.2     # fusão entre o ambiente de uma cena e o da seguinte
 FUNDO_SALA = 'anoisesrc=color=brown:amplitude=0.004:sample_rate=48000,lowpass=f=500,aformat=channel_layouts=stereo'
 
 
+from . import quadros  # noqa: E402
+
+
 class RenderInvalido(RuntimeError):
     pass
 
@@ -212,7 +215,14 @@ def renderizar(cenas: list, saida: str, trilha: str = None) -> dict:
         for i, (c, t) in enumerate(zip(cenas, tl['cenas'])):
             dur = t['duracao_s']
             dur_v = dur + (fusoes[i] + SOBRA_S if i < n - 1 else 0)   # a imagem dura a passagem a mais, por baixo da seguinte
-            filtro_v = _filtro_movimento(c.get('movement', 'zoom_in'), dur_v, c.get('recorte'))
+            # montagem viva: com o assunto localizado, a câmera muda de lugar no fim das frases
+            vivo = c.get('centro_x') is not None and not c.get('recorte')
+            if vivo:
+                partes = quadros.planos(dur_v, c.get('palavras'))
+                enq = quadros.enquadrar(len(partes), c['image'], c['centro_x'], c.get('centro_y') or 0.36)
+                filtro_v = quadros.filtro(partes, enq, dur_v, (LARGURA, ALTURA), FPS) + ';[q]null'
+            else:
+                filtro_v = _filtro_movimento(c.get('movement', 'zoom_in'), dur_v, c.get('recorte'))
             if c.get('legenda'):
                 txt = tmp / f"{c['scene_id']}.txt"
                 txt.write_text(c['legenda'], encoding='utf-8')
@@ -222,7 +232,9 @@ def renderizar(cenas: list, saida: str, trilha: str = None) -> dict:
                 txt.write_text(c['cartao'], encoding='utf-8')
                 filtro_v += _filtro_cartao(txt, dur)
             v = tmp / f"{c['scene_id']}.mp4"
-            _run(['ffmpeg', '-y', '-v', 'error', '-loop', '1', '-i', str(c['image']), '-vf', filtro_v, '-t', f'{dur_v:.3f}',
+            entrada = ['-i', str(c['image']), '-filter_complex', filtro_v + '[v]', '-map', '[v]', '-r', str(FPS)] if vivo else [
+                '-loop', '1', '-i', str(c['image']), '-vf', filtro_v]
+            _run(['ffmpeg', '-y', '-v', 'error', *entrada, '-t', f'{dur_v:.3f}',
                   '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'veryfast', '-crf', '20', '-an', str(v)])
             clipes_v.append((v, dur_v))
             # áudio da cena: fala + pausa, com o efeito pontual no começo (sai em fade, sem corte no fim da cena)

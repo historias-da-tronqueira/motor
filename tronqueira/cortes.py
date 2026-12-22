@@ -5,7 +5,8 @@ virada ou numa pergunta que leva ao episódio completo. Os limites caem sempre e
 cortada no meio. O código confere duração e sobreposição.
 
 Montagem de cada corte:
-- imagem: a pintura cortada no centro, ocupando a tela toda, com movimento (variante "cheio", a padrão: no teste
+- imagem: a pintura em tela cheia, com a câmera mudando de lugar no fim das frases (variante "vivo", a padrão desde
+  22/12/2026, em quadros.py). A "cheio" é a anterior, um enquadramento só por pintura (no teste
   de 15/11 a variante "desfoque", com a cena inteira no meio sobre a pintura desfocada, ficou pequena e escura);
 - áudio: o trecho exato do episódio já mixado (voz, ambiente, trilha), com fade de entrada e saída;
 - legenda gravada, de até 3 palavras por vez, com a palavra que está sendo dita em amarelo (Montserrat ExtraBold,
@@ -20,7 +21,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import modelos, render
+from . import modelos, quadros, render
 from .roteiro import _chamar
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -43,7 +44,11 @@ REGRA_CONTEXTO = ('O primeiro bloco do trecho precisa situar quem nunca viu o ep
                   'em jogo. Trecho que começa em "ele", "ela", num nome sem apresentação ou em algo explicado antes será '
                   'reprovado. Prefira os trechos do começo da história, onde o personagem é apresentado: o corte do '
                   'começo é o que mais rende nas redes. Se o único trecho forte depende do que veio antes, comece um ou '
-                  'dois blocos antes, no ponto em que o personagem é apresentado, desde que caiba na duração.')
+                  'dois blocos antes, no ponto em que o personagem é apresentado, desde que caiba na duração. '
+                  # 22/12/2026: o Short mais visto do canal abre com Oxum pedindo para ir e a roda inteira duvidando dela
+                  'O começo que mais segura o público mostra, já nas duas primeiras frases, alguém com nome querendo uma '
+                  'coisa e outra pessoa duvidando, proibindo ou cobrando por ela. Prefira esse começo ao que só descreve '
+                  'o lugar, o clima ou o passado do personagem.')
 FORMATO = {'cortes': [{'bloco_inicial': 'número do bloco', 'bloco_final': 'número do bloco',
                        'capa': ['linha 1', 'linha 2 (opcional)'],
                        'titulo': 'título do corte, até 70 caracteres, sem hashtag',
@@ -313,7 +318,7 @@ def _filtro_vertical(mov: str, dur: float, variante: str, centro_x=None) -> str:
             f"[b]{frente}[frente];[fundo][frente]overlay=0:{Y_IMAGEM},format=yuv420p")
 
 
-def montar(cenas: list, tl: dict, video_longo: Path, corte: dict, destino: Path, variante='cheio') -> dict:
+def montar(cenas: list, tl: dict, video_longo: Path, corte: dict, destino: Path, variante='vivo') -> dict:
     """corte: {'i': índice da primeira cena, 'j': índice da última, 'capa': [...]}."""
     i, j = corte['i'], corte['j']
     t0 = tl['cenas'][i]['inicio']
@@ -326,9 +331,18 @@ def montar(cenas: list, tl: dict, video_longo: Path, corte: dict, destino: Path,
             c, t = cenas[k], tl['cenas'][k]
             dur = t['duracao_s'] + (render.FUSAO_IMAGEM_S + render.SOBRA_S if k < j else 0)
             v = tmp / f'v{k:03d}.mp4'
-            render._run(['ffmpeg', '-y', '-v', 'error', '-loop', '1', '-i', str(c['image']), '-filter_complex',
-                         _filtro_vertical(c.get('movement', 'zoom_in'), dur, variante, c.get('centro_x')), '-t', f'{dur:.3f}', '-r', str(render.FPS),
-                         '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'veryfast', '-crf', '20', '-an', str(v)])
+            if variante == 'vivo':
+                partes = quadros.planos(dur, c.get('palavras'))
+                enq = quadros.enquadrar(len(partes), c['image'], c.get('centro_x') if c.get('centro_x') is not None else 0.5,
+                                        c.get('centro_y') or 0.36, vertical=True)
+                entrada, filtro = ['-i', str(c['image'])], quadros.filtro(partes, enq, dur, (W, H), render.FPS)
+                saida = ['-map', '[q]']
+            else:
+                entrada = ['-loop', '1', '-i', str(c['image'])]
+                filtro, saida = _filtro_vertical(c.get('movement', 'zoom_in'), dur, variante, c.get('centro_x')), []
+            render._run(['ffmpeg', '-y', '-v', 'error', *entrada, '-filter_complex', filtro, *saida, '-t', f'{dur:.3f}',
+                         '-r', str(render.FPS), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'veryfast', '-crf', '20',
+                         '-an', str(v)])
             clipes.append((v, dur))
         video = tmp / 'video.mp4'
         render._fundir_imagens(clipes, [tl['cenas'][k]['duracao_s'] for k in range(i, j + 1)], video, tmp,
