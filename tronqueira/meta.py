@@ -115,14 +115,38 @@ def video_facebook(arquivo, titulo: str, descricao: str, cfg: dict | None = None
     return str(video)
 
 
-def _container_instagram(arquivo, campos: dict, cfg: dict, http, espera, tentativas: int) -> str:
-    """Cria o container por envio resumível, manda os bytes e espera o processamento terminar."""
+ACEITA_LINK = True      # reel_instagram e story_instagram sabem usar o link quando o envio dos bytes falha
+
+
+def _container_instagram(arquivo, campos: dict, cfg: dict, http, espera, tentativas: int, link=None) -> str:
+    """Container pronto para publicar. Primeiro pelos bytes; se o envio falhar e houver `link` (função que devolve uma
+    URL assinada do mesmo arquivo), a Meta busca o vídeo. Em 21/12/2026 o rupload recusou o primeiro Reel real com
+    ProcessingFailedError. Nada foi publicado até aqui: o container que falhou expira sozinho."""
+    try:
+        return _container_por_bytes(arquivo, campos, cfg, http, espera, tentativas)
+    except ErroMeta as e:
+        if link is None:
+            raise
+        try:
+            cont = _json(http.post(f"{GRAPH}/{cfg['META_IG_ID']}/media", timeout=60, data={
+                **campos, 'video_url': link(), 'access_token': cfg['META_PAGE_TOKEN']}))['id']
+            return _esperar_container(cont, cfg, http, espera, tentativas)
+        except ErroMeta as e2:
+            raise ErroMeta(f'envio direto: {str(e)[:300]} | por link: {str(e2)[:400]}') from e2
+
+
+def _container_por_bytes(arquivo, campos: dict, cfg: dict, http, espera, tentativas: int) -> str:
     tk, ig = cfg['META_PAGE_TOKEN'], cfg['META_IG_ID']
     cont = _json(http.post(f'{GRAPH}/{ig}/media', timeout=60,
                            data={**campos, 'upload_type': 'resumable', 'access_token': tk}))['id']
     dados = Path(arquivo).read_bytes()
     _json(http.post(f'{RUPLOAD}/ig-api-upload/{V}/{cont}', data=dados, timeout=600,
                     headers={'Authorization': f'OAuth {tk}', 'offset': '0', 'file_size': str(len(dados))}))
+    return _esperar_container(cont, cfg, http, espera, tentativas)
+
+
+def _esperar_container(cont: str, cfg: dict, http, espera, tentativas: int) -> str:
+    tk = cfg['META_PAGE_TOKEN']
     for _ in range(tentativas):
         st = _json(http.get(f'{GRAPH}/{cont}', params={'fields': 'status_code', 'access_token': tk}, timeout=60))
         if st.get('status_code') == 'FINISHED':
@@ -141,26 +165,27 @@ def _publicar_instagram(cont: str, cfg: dict, http) -> str:
 
 
 def preparar_reel_instagram(arquivo, legenda: str, cfg: dict | None = None, http=None, espera=time.sleep,
-                   tentativas: int = 20) -> str:
+                   tentativas: int = 20, link=None) -> str:
     cfg, http = cfg or _cfg(), _http(http)
     # is_ai_generated: rótulo "Informações de IA" do próprio Instagram (Content Publishing API, junho/2026). É
     # obrigatório pela diretriz de 29/11 e só pode ser posto na criação do container, nunca depois.
     return _container_instagram(arquivo, {'media_type': 'REELS', 'caption': legenda, 'share_to_feed': 'true',
-                                          'is_ai_generated': 'true'}, cfg, http, espera, tentativas)
+                                          'is_ai_generated': 'true'}, cfg, http, espera, tentativas, link)
 
 
 def reel_instagram(arquivo, legenda: str, cfg: dict | None = None, http=None, espera=time.sleep,
-                   tentativas: int = 20) -> str:
+                   tentativas: int = 20, link=None) -> str:
     cfg, http = cfg or _cfg(), _http(http)
-    return _publicar_instagram(preparar_reel_instagram(arquivo, legenda, cfg, http, espera, tentativas), cfg, http)
+    return _publicar_instagram(preparar_reel_instagram(arquivo, legenda, cfg, http, espera, tentativas, link), cfg, http)
 
 
-def story_instagram(arquivo, cfg: dict | None = None, http=None, espera=time.sleep, tentativas: int = 20) -> str:
+def story_instagram(arquivo, cfg: dict | None = None, http=None, espera=time.sleep, tentativas: int = 20,
+                    link=None) -> str:
     """Repete o vídeo de um Reel já publicado nos stories (pedido do titular, 15/12). Story não tem legenda pela
     API; o rótulo de IA vai no container, como no Reel, pela diretriz de 29/11."""
     cfg, http = cfg or _cfg(), _http(http)
     cont = _container_instagram(arquivo, {'media_type': 'STORIES', 'is_ai_generated': 'true'}, cfg, http, espera,
-                                tentativas)
+                                tentativas, link)
     return _publicar_instagram(cont, cfg, http)
 
 

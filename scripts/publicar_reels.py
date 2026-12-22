@@ -237,7 +237,8 @@ def _story(con, it: dict, st, cfg: dict, http, envio, baixar, pasta: Path, confe
         return ep, chave, 'sairia agora'
     _registrar(con, ep, chave, q, 'enviando')
     try:
-        ident = envio.story_instagram(baixar(it, pasta), cfg, http)
+        extra = {'link': lambda: url_do_corte(it)} if getattr(envio, 'ACEITA_LINK', False) else {}
+        ident = envio.story_instagram(baixar(it, pasta), cfg, http, **extra)
         _registrar(con, ep, chave, q, 'ok', id_externo=str(ident))
         return ep, chave, f'ok {ident}'
     except Exception as e:   # noqa: BLE001
@@ -331,7 +332,8 @@ def publicar(con, agenda: list, agora: datetime, cfg: dict, http=None, envio=met
 def _enviar(via, rede, it, texto, cfg, http, baixar, pasta):
     arq = url_do_corte(it) if getattr(via, 'usa_url', False) else baixar(it, pasta)
     fn = via.reel_instagram if rede == 'ig' else via.reel_facebook
-    return fn(arq, texto, cfg, http)
+    extra = {'link': lambda: url_do_corte(it)} if rede == 'ig' and getattr(via, 'ACEITA_LINK', False) else {}
+    return fn(arq, texto, cfg, http, **extra)
 
 
 def anotar(registro: Path, agora: datetime, feitos: list, via: str = 'Meta direto') -> None:

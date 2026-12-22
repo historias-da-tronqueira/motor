@@ -154,3 +154,42 @@ def test_publicar_longo_passa_os_secrets_da_pagina():
     wf = (Path(__file__).resolve().parents[1] / '.github' / 'workflows' / 'publicar_longo.yml').read_text()
     for k in ('META_PAGE_TOKEN', 'META_PAGE_ID', 'META_APP_ID', 'META_IG_ID'):
         assert f'{k}: ${{{{ secrets.{k} }}}}' in wf
+
+
+def test_instagram_usa_o_link_quando_o_envio_dos_bytes_falha(tmp_path):
+    """21/12/2026: o rupload recusou o primeiro Reel real (ProcessingFailedError)."""
+    from tronqueira import meta as m
+    arq = tmp_path / 'c.mp4'
+    arq.write_bytes(b'x')
+
+    class R:
+        def __init__(self, corpo, codigo=200):
+            self.corpo, self.status_code, self.text = corpo, codigo, ''
+
+        def json(self):
+            return self.corpo
+
+    class Http:
+        def __init__(self):
+            self.posts = []
+
+        def post(self, url, data=None, **k):
+            self.posts.append((url, data))
+            if 'rupload' in url:
+                return R({'debug_info': {'type': 'ProcessingFailedError'}}, 400)
+            return R({'id': f'c{len(self.posts)}'})
+
+        def get(self, url, **k):
+            return R({'status_code': 'FINISHED'})
+    cfg = {'META_PAGE_TOKEN': 't', 'META_PAGE_ID': '1', 'META_IG_ID': '2', 'META_APP_ID': '3'}
+    h = Http()
+    m.reel_instagram(arq, 'legenda', cfg, h, espera=lambda s: None, link=lambda: 'https://exemplo/v.mp4')
+    por_link = [d for u, d in h.posts if u.endswith('/media') and 'video_url' in d]
+    assert por_link[0]['video_url'] == 'https://exemplo/v.mp4' and por_link[0]['is_ai_generated'] == 'true'
+    assert sum(u.endswith('/media_publish') for u, _ in h.posts) == 1
+    h = Http()
+    try:
+        m.reel_instagram(arq, 'legenda', cfg, h, espera=lambda s: None)
+        raise AssertionError('sem link, o erro sobe')
+    except m.ErroMeta:
+        assert not any(u.endswith('/media_publish') for u, _ in h.posts)
