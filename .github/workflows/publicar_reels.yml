@@ -5,10 +5,14 @@ name: Publicar Reels (Instagram e Facebook)
 # pendente no grupo "estado"; a guarda contra post repetido é a leitura das legendas na própria conta.
 on:
   schedule:
-    - cron: '9 15 * * *'     # 12h09 de Brasília
-    - cron: '9 21 * * *'     # 18h09 de Brasília
-    # 21/12: o disparo das 12h09 não veio em 6 h e a vaga se perdeu. Segunda chance para cada vaga; quem já saiu é pulado
-    - cron: '39 17 * * *'    # 14h39 de Brasília
+    # De hora em hora dentro de cada vaga: 12h09 a 17h09 e 18h09 a 23h09 de Brasília. Em 21/12 o disparo das 12h09 não
+    # veio em 6 h, e em 22/12 o GitHub ficou das 04h41 às 14h39 sem disparar nenhum agendamento deste repositório: a
+    # vaga do meio-dia só saiu por disparo manual às 15h16. Mais disparos dão mais chances; a execução que não acha
+    # nada vencido termina em segundos, e o que já saiu é pulado (legenda lida na conta, registro e banco).
+    - cron: '9 15-20 * * *'
+    - cron: '9 21-23 * * *'
+    - cron: '9 0-2 * * *'
+    - cron: '39 17 * * *'    # 14h39 de Brasília (segunda chance de 21/12, mantida)
     - cron: '39 23 * * *'    # 20h39 de Brasília
   workflow_dispatch:
     inputs:
