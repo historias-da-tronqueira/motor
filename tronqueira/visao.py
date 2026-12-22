@@ -162,8 +162,16 @@ SISTEMA_ASSUNTO = ('Você é diretor de fotografia. Esta imagem horizontal vai s
                    'figura central da cena, com o rosto), para a faixa não cortá-lo. Responda só com JSON.')
 
 
+ALTURA_ROSTO = 0.36   # sem a caixa do assunto: rosto um pouco acima do meio
+
+
 def centro_do_assunto(con, op_id: str, imagem: Path, chamar=modelos.chamar) -> float:
     """Posição horizontal (0 a 1) do centro do assunto principal. Sem resposta válida, 0,5 (o meio)."""
+    return assunto(con, op_id, imagem, chamar)['x']
+
+
+def assunto(con, op_id: str, imagem: Path, chamar=modelos.chamar) -> dict:
+    """{x, y}: o centro do assunto na horizontal e a altura do rosto (perto do alto da caixa), de 0 a 1."""
     usuario = json.dumps({'instrucao': 'box_2d é uma lista de 4 inteiros de 0 a 1000: [ymin, xmin, ymax, xmax] do assunto principal',
                           'exemplo_de_resposta': {'box_2d': [150, 560, 980, 820], 'assunto': 'o rei de costas'}},
                          ensure_ascii=False)
@@ -171,10 +179,11 @@ def centro_do_assunto(con, op_id: str, imagem: Path, chamar=modelos.chamar) -> f
     with operacao(con, op_id, MODELO, estimativa) as op:
         if op.resultado_existente:
             try:
-                return float(json.loads(op.resultado_existente)['x'])
+                d = json.loads(op.resultado_existente)
+                return {'x': float(d['x']), 'y': float(d.get('y', ALTURA_ROSTO))}
             except (TypeError, ValueError, KeyError):
                 pass
-        uso, x = {}, 0.5
+        uso, x, y = {}, 0.5, ALTURA_ROSTO
         try:
             resp, uso = chamar(MODELO, SISTEMA_ASSUNTO, usuario, 200, temperatura=0.0, imagem=Path(imagem).read_bytes())
             caixa = caixa_valida(resp)
@@ -186,5 +195,6 @@ def centro_do_assunto(con, op_id: str, imagem: Path, chamar=modelos.chamar) -> f
             caixa = None
         if caixa:
             x = min(1.0, max(0.0, (caixa[1] + caixa[3]) / 2000))
-        op.concluir(modelos.custo_centavos(MODELO, uso or {}), resultado=json.dumps({'x': x}), unidades=uso or {})
-        return x
+            y = min(0.7, max(0.2, (caixa[0] + 0.22 * (caixa[2] - caixa[0])) / 1000))
+        op.concluir(modelos.custo_centavos(MODELO, uso or {}), resultado=json.dumps({'x': x, 'y': round(y, 3)}), unidades=uso or {})
+        return {'x': x, 'y': y}

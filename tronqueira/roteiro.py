@@ -14,6 +14,7 @@ Toda chamada passa pelo livro-caixa (EP-xxxx:roteiro:vN:escaleta e :vN:atoK).
 """
 import hashlib
 import json
+import re
 from pathlib import Path
 
 from . import continuidade, direcao_arte, experimentos, modelos
@@ -56,6 +57,7 @@ ABERTURAS = {
 }
 FORMATO_ESCALETA = {
     'titulo_de_trabalho': '...', 'gancho_frio': 'o momento mais forte, em uma frase',
+    'desejo_e_obstaculo': 'o que o protagonista quer e quem duvida, proíbe ou cobra por isso, em uma frase; aparece até o bloco 3',
     'perguntas_abertas': ['pergunta que prende e só é respondida depois'], 'viradas': ['...', '...'],
     'climax': '...', 'desfecho': '...',
     'cenarios': [{'id': 'c1', 'nome': 'nome curto', 'descricao': 'aparência fixa do lugar: chão, paredes, objetos, luz própria, em uma frase',
@@ -179,7 +181,12 @@ def pedido_ato(dossie, escaleta, ato, minutos, fim_anterior=None, erros=None, ve
                  f'(de {int(palavras * 0.85)} a {int(palavras * 1.2)}), em blocos de 20 a 38 palavras (cada bloco é uma imagem de 9 a 16 segundos).']
     if ato == 1:
         lembretes += [f'Bloco 1: gancho frio (até {MAX_PALAVRAS_GANCHO} palavras), o momento mais forte, antes de qualquer apresentação.',
-                      f'Bloco 2: a narração começa exatamente com "{ABERTURA_FIXA}"']
+                      f'Bloco 2: a narração começa exatamente com "{ABERTURA_FIXA}" e a frase seguinte já é a história: o '
+                      'protagonista, pelo nome, fazendo ou querendo alguma coisa. Nada de apresentar a história ("Dizem que", '
+                      '"Contam que", "Vem do tempo em que", "Passa-se em", "Começa numa"): é nesse ponto que o público vai embora.',
+                      'Até o fim do bloco 3, quem assiste já sabe o que o protagonista quer e quem ou o que está no caminho. '
+                      'Lugar, época e passado entram depois, no meio da ação. Se uma versão precisa de atribuição, ela entra '
+                      'do bloco 3 em diante.']
     if ato == ATOS:
         lembretes.append(f'O último bloco termina exatamente com "{FECHAMENTO_FIXO}", e antes dessa frase '
                          f'tem no máximo 32 palavras.')
@@ -302,6 +309,24 @@ def checar_estrutura(blocos: list, minutos: int) -> list:
         if not b.get('funcao'):
             erros.append({'bloco': b.get('ordem'), 'regra': 'E5', 'msg': 'bloco sem função dramática'})
     return erros
+
+
+# 22/12/2026: nos 9 longos com curva de retenção, a mediana cai de 76% aos 15 s para 43% aos 60 s e depois quase não
+# cai mais. É o trecho do ritual, e os 20 roteiros conferidos seguiam com uma apresentação da história.
+RODEIO = re.compile(r'^(e um aviso|e começa|e fala|dizem|contam|falam|vem d|volta a|passa(-se)?\b|começa\b|dess[ae]s|daquel[ae]s|do tempo|'
+                    r'de um tempo|é assim que|quem conta|é uma história|uma história)', re.I)
+
+
+def abertura_enrola(blocos: list) -> list:
+    """Erro E6 quando a frase depois do ritual apresenta a história em vez de contá-la. Só orienta a reescrita: nunca
+    segura um roteiro na última rodada."""
+    if len(blocos) < 2:
+        return []
+    depois = (blocos[1].get('narracao') or '').replace(ABERTURA_FIXA, '', 1).strip()
+    if not RODEIO.match(depois):
+        return []
+    return [{'bloco': 2, 'regra': 'E6', 'msg': f'depois do ritual, "{depois[:50]}..." apresenta a história. Comece pelo '
+             'protagonista, com nome, fazendo ou querendo algo; lugar e época entram depois'}]
 
 
 # ---------------- geração ----------------
@@ -457,6 +482,8 @@ def gerar_roteiro(con, episode_id: str, modelo: str = 'claude-sonnet-5-5', minut
         portao = avaliar(rot, claims, autores)
         erros = (checar_estrutura(blocos, minutos) + portao['erros'] + avaliar_execucao(blocos, pessoas, protege_menor=menor)
                  + continuidade.conferir(escaleta, blocos))
+        if rodada < MAX_RODADAS_REESCRITA - 1:
+            erros = erros + abertura_enrola(blocos)
         historico.append({'rodada': rodada, 'atos_escritos': alvo_atos, 'erros': len(erros),
                           'regras': sorted({e['regra'] for e in erros}), 'palavras': palavras(blocos),
                           **({'hora_corrigida': avisos_hora} if avisos_hora else {})})

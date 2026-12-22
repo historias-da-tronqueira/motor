@@ -119,7 +119,7 @@ def _imagens_em_lote(con, ep, com_imagem, tradicao, pasta_img, guarda, pasta, co
 
 def produzir(con, ep: str, pasta: Path, guarda, minutos: int = 7, chamar=None, post=None, transcrever=None,
              chamar_revisor=None, conferir=visao.conferir, recortar=visao.escolher_recorte,
-             centrar=visao.centro_do_assunto) -> dict:
+             centrar=visao.assunto) -> dict:
     pasta = Path(pasta)
     pasta.mkdir(parents=True, exist_ok=True)
     rel = {'episodio': ep, 'restaurados_da_guarda': guarda.baixar(pasta), 'etapas': {}}
@@ -269,6 +269,7 @@ def produzir(con, ep: str, pasta: Path, guarda, minutos: int = 7, chamar=None, p
                 rel['etapas']['cartoes_fonte'] = montagem.marcar_cartoes(
                     rot, lambda ids: portao_fontes.fonte_curta(con, ids))
             cenas, sons_faltando = montagem.cenas_do_roteiro(rot, imgs, auds)
+            rel['etapas']['cenas_localizadas'] = _localizar_todas(con, ep, cenas, centrar)
             v = render.renderizar(cenas, str(pasta / 'video_1080p.mp4'))
             rel['etapas']['render'] = {**{k: v.get(k) for k in ('ok', 'erros', 'duracao_s', 'lufs')}, 'sons_faltando': sons_faltando}
             if not v['ok']:
@@ -312,6 +313,31 @@ def _diagnosticos(pasta_voz: Path) -> dict:
     return out
 
 
+def _localizar(con, ep, cena, centrar) -> None:
+    """Onde está o assunto da pintura: centro_x (e centro_y, a altura do rosto). Aceita também só o x."""
+    r = centrar(con, f"{ep}:assunto:{cena['scene_id']}", cena['image']) if centrar else 0.5
+    if isinstance(r, dict):
+        cena['centro_x'], cena['centro_y'] = r['x'], r['y']
+    else:
+        cena['centro_x'] = r
+
+
+def _localizar_todas(con, ep, cenas, centrar) -> int:
+    """Para a montagem viva do longo (22/12/2026). Cena sem localização sai com a câmera antiga: enfeite nunca segura o
+    episódio, então o primeiro erro (cota, teto, rede) encerra a busca."""
+    n = 0
+    for c in cenas if centrar else []:
+        if c.get('recorte') or 'centro_x' in c:
+            continue
+        try:
+            _localizar(con, ep, c, centrar)
+            n += 1
+        except Exception as e:   # noqa: BLE001
+            print(f'montagem viva: parou de localizar na cena {c["scene_id"]} ({type(e).__name__}: {e})')
+            break
+    return n
+
+
 def _cortar(con, ep, rot, cenas, pasta, guarda, chamar, centrar) -> dict:
     """De 2 a 3 cortes verticais com legenda gravada; a faixa vertical acompanha o assunto de cada imagem."""
     tl = json.loads((pasta / 'video_1080p.timeline.json').read_text(encoding='utf-8'))
@@ -326,8 +352,7 @@ def _cortar(con, ep, rot, cenas, pasta, guarda, chamar, centrar) -> dict:
         idx = cortes.indices(rot, c)
         for k in range(idx['i'], idx['j'] + 1):
             if 'centro_x' not in cenas[k]:
-                cenas[k]['centro_x'] = (centrar(con, f"{ep}:assunto:{cenas[k]['scene_id']}", cenas[k]['image'])
-                                        if centrar else 0.5)
+                _localizar(con, ep, cenas[k], centrar)
         m = cortes.montar(cenas, tl,
                           pasta / 'video_1080p.mp4', idx, pasta / 'cortes' / f'corte_{n}.mp4')
         feitos.append({**m, 'titulo': c.get('titulo'), 'capa': c.get('capa'),
@@ -354,7 +379,7 @@ def _sem_cortes(pasta: Path) -> bool:
     return not any(isinstance(c, dict) and c.get('ok') for c in (dados if isinstance(dados, list) else []))
 
 
-def cortes_extras(con, ep: str, pasta: Path, guarda, chamar=None, centrar=visao.centro_do_assunto, transcrever=None) -> dict:
+def cortes_extras(con, ep: str, pasta: Path, guarda, chamar=None, centrar=visao.assunto, transcrever=None) -> dict:
     """Cortes adicionais (4 e 5) de um episódio VALIDADO, sem refazer nada pago: voz e imagens vêm da guarda.
     Os novos cortes entram no fim de cortes/cortes.json (corte_4.mp4, corte_5.mp4)."""
     pasta = Path(pasta)
@@ -389,8 +414,7 @@ def cortes_extras(con, ep: str, pasta: Path, guarda, chamar=None, centrar=visao.
         idx = cortes.indices(rot, c)
         for x in range(idx['i'], idx['j'] + 1):
             if 'centro_x' not in cenas[x]:
-                cenas[x]['centro_x'] = (centrar(con, f"{ep}:assunto:{cenas[x]['scene_id']}", cenas[x]['image'])
-                                        if centrar else 0.5)
+                _localizar(con, ep, cenas[x], centrar)
         m = cortes.montar(cenas, tl, pasta / 'video_1080p.mp4', idx, pasta / 'cortes' / f'corte_{k}.mp4')
         feitos.append({**m, 'titulo': c.get('titulo'), 'capa': c.get('capa'),
                        'blocos': [c['bloco_inicial'], c['bloco_final']], 'extra': True})
