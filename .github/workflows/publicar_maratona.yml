@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       maratona:
-        description: "MA-XXXX com mídia no release midia-MA-XXXX"
+        description: "MA-XXXX descrita em data/maratonas/"
         required: true
       quando:
         description: "publishAt em UTC (21h de Brasília = 00:00Z do dia seguinte)"
@@ -19,7 +19,7 @@ env:
 jobs:
   publicar:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     env:
       GH_TOKEN: ${{ secrets.DADOS_TOKEN || secrets.GITHUB_TOKEN }}
       YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
@@ -31,6 +31,7 @@ jobs:
         if: env.TRONQUEIRA_REPO_DADOS != github.repository
         with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_TOKEN }}"}
       - run: pip install -q requests
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
       - env:
           MARATONA: ${{ inputs.maratona }}
           QUANDO: ${{ inputs.quando }}
