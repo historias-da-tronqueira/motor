@@ -48,6 +48,7 @@ jobs:
         if: env.TRONQUEIRA_REPO_DADOS != github.repository
         with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_TOKEN }}"}
       - run: pip install -q requests
+      - run: which ffmpeg >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null)   # corte de 59 s dos stories
       - run: bash scripts/estado.sh baixar estado/tronqueira.db
       # Plano dos Shorts do YouTube (só leitura: --simular não envia nada). Os Reels seguem o mesmo plano, sem fila manual.
       - name: Plano dos Shorts do YouTube

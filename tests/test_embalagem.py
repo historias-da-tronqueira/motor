@@ -146,3 +146,13 @@ def test_erro_de_saudacao_nao_chama_o_encurtar():
     finally:
         embalagem._chamar = orig
     assert not r['ok']
+
+
+def test_conserta_capitulo_que_falta_e_troca_titulo_reprovado():
+    emb = {'titulo': 'Quem é Exu', 'titulos_alternativos': ['Quem foi Exu', 'O chapéu que separou dois amigos'],
+           'capitulos': ['A estrada']}
+    novo, erros = embalagem.consertar(emb, ['são 3 capítulos, um por ato', 'título "Quem é...": fracassa',
+                                            'thumbnail 1: cena proibida ("sangue")'])
+    assert novo['capitulos'] == ['A estrada', 'Parte 2', 'Parte 3']
+    assert novo['titulo'] == 'O chapéu que separou dois amigos'
+    assert erros == ['thumbnail 1: cena proibida ("sangue")']

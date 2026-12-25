@@ -284,6 +284,24 @@ def _story_pendente(con, ep: str, n) -> tuple:
     return True, st
 
 
+def para_story(arq, limite: float = 60.0) -> tuple:
+    """(arquivo, cortado?). Story aceita no máximo 60 s e os cortes têm até 80: o que passa fica em 59 s com 1 s de fade.
+    Sem isto a Meta recusava todos com 2207032 (22 a 24/12/2026)."""
+    arq = Path(arq)
+    try:
+        dur = float(subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0',
+                                    str(arq)], check=True, capture_output=True, text=True).stdout.strip())
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return arq, False
+    if dur < limite:
+        return arq, False
+    saida = arq.with_name(f'story_{arq.name}')
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', str(arq), '-t', '59', '-vf', 'fade=t=out:st=58:d=1',
+                    '-af', 'afade=t=out:st=58:d=1', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt',
+                    'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', str(saida)], check=True)
+    return saida, True
+
+
 def _story(con, it: dict, st, cfg: dict, http, envio, baixar, pasta: Path, conferir: bool) -> tuple:
     """Repete o Reel do item nos stories. Nunca levanta: erro no story não desfaz nem segura o Reel."""
     ep, q, chave = it['episodio'], quando(it), f"ig_story_{it['n']}"
@@ -295,8 +313,10 @@ def _story(con, it: dict, st, cfg: dict, http, envio, baixar, pasta: Path, confe
         return ep, chave, 'sairia agora'
     _registrar(con, ep, chave, q, 'enviando')
     try:
-        extra = {'link': lambda: url_do_corte(it)} if getattr(envio, 'ACEITA_LINK', False) else {}
-        ident = envio.story_instagram(baixar(it, pasta), cfg, http, **extra)
+        arq, cortado = para_story(baixar(it, pasta))
+        # o link leva ao corte inteiro: só serve de reserva quando ele já cabe no story
+        extra = {'link': lambda: url_do_corte(it)} if getattr(envio, 'ACEITA_LINK', False) and not cortado else {}
+        ident = envio.story_instagram(arq, cfg, http, **extra)
         _registrar(con, ep, chave, q, 'ok', id_externo=str(ident))
         return ep, chave, f'ok {ident}'
     except Exception as e:   # noqa: BLE001

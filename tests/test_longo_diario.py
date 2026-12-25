@@ -276,3 +276,15 @@ def test_retomar_dispara_a_producao_do_mesmo_episodio(monkeypatch):
     monkeypatch.setattr(ld, '_gh', lambda *a: chamadas.append(a) or '')
     ld.executar('dono/motor', [{'acao': 'retomar', 'episodio': 'EP-0032'}])
     assert 'inputs[episodio]=EP-0032' in chamadas[0] and 'produzir.yml' in chamadas[0][2]
+
+
+def test_retoma_embalagem_e_roteiro_que_as_regras_de_hoje_aprovam(monkeypatch):
+    import tronqueira.roteiro as roteiro
+    agora = datetime(2026, 12, 25, 11, 13, tzinfo=timezone.utc)
+    ep = ('EP-0035', 'FALHA', 'I16', '2026-12-23 17:55:06')
+    assert ld.para_retomar(_banco_retomada([ep], [('EP-0035', 'FALHA', 'embalagem (texto): x')]), agora) == 'EP-0035'
+    rot = [('EP-0035', 'FALHA', 'roteiro reprovado após 4 rodadas')]
+    monkeypatch.setattr(roteiro, 'reaproveitar_roteiro', lambda *a, **k: {'ok': True})
+    assert ld.para_retomar(_banco_retomada([ep], rot), agora) == 'EP-0035'
+    monkeypatch.setattr(roteiro, 'reaproveitar_roteiro', lambda *a, **k: {'ok': False})
+    assert ld.para_retomar(_banco_retomada([ep], rot), agora) is None

@@ -206,7 +206,7 @@ def test_gancho_e_ritual_sao_conferidos(con):
 
 def test_bloco_longo_demais_e_erro(con):
     from tronqueira.roteiro import checar_estrutura, _renumerar
-    blocos = _renumerar([ato1()['blocos'], [bl('conflito', enchimento(50))] + ato2(palavras=60)['blocos'], ato3()['blocos']])
+    blocos = _renumerar([ato1()['blocos'], [bl('conflito', enchimento(57))] + ato2(palavras=60)['blocos'], ato3()['blocos']])
     assert 'E4' in [e['regra'] for e in checar_estrutura(blocos, 2)]
 
 
@@ -423,7 +423,7 @@ def test_frases_fixas_nao_contam_no_limite_do_bloco():
         fim = [bl('desfecho', enchimento(20)), bl('fechamento', enchimento(proprias) + ' ' + FECHAMENTO_FIXO)]
         return _renumerar([ato1()['blocos'], ato2()['blocos'], fim])
     assert 'E4' not in [e['regra'] for e in checar_estrutura(com_fecho(38), 2)]   # 48 palavras, como o EP-0007
-    assert 'E4' in [e['regra'] for e in checar_estrutura(com_fecho(43), 2)]
+    assert 'E4' in [e['regra'] for e in checar_estrutura(com_fecho(57), 2)]
 
 
 def test_roteiro_reprovado_por_regra_que_mudou_e_reaproveitado_sem_pagar(con, monkeypatch):
@@ -431,6 +431,7 @@ def test_roteiro_reprovado_por_regra_que_mudou_e_reaproveitado_sem_pagar(con, mo
     from tronqueira.estados import mudar_estado
     ep = episodio(con, 'E43')
     with monkeypatch.context() as m:
+        m.setattr(roteiro, 'SOBRA_BLOCO', 0)
         m.setattr(roteiro, 'MAX_PALAVRAS_BLOCO', 10)          # a regra "antiga", mais dura
         r = gerar_roteiro(con, ep, minutos=2, chamar=bom())
         assert not r['ok'] and estado(con, ep) == 'FALHA'
@@ -559,3 +560,24 @@ def test_licoes_das_reprovacoes_voltam_para_o_pedido():
     assert 'licoes_dos_roteiros_anteriores' in u1 and u1.split('"tarefa"')[0] == u2.split('"tarefa"')[0]
     _, u0 = R.pedido_ato(d, {}, 1, 7)
     assert 'licoes_dos_roteiros_anteriores' not in u0
+
+
+def test_afirmacao_contestada_ganha_a_moldura_de_versao_sem_modelo():
+    from tronqueira.roteiro import contar_como_versao, VERSAO
+    from tronqueira.portao_fontes import DIVERGENCIA, _norm
+    blocos = [{'ordem': 1, 'funcao': 'gancho', 'narracao': 'A lâmina desceu.'},
+              {'ordem': 2, 'funcao': 'conflito', 'narracao': 'A mãe cortou o próprio rosto.'}]
+    erros = [{'bloco': n, 'regra': 'R3', 'msg': 'CLM-1 é contestada: conte como versão'} for n in (1, 2)]
+    assert contar_como_versao(blocos, erros) == 1
+    assert blocos[0]['narracao'] == 'A lâmina desceu.' and blocos[1]['narracao'].startswith(VERSAO)
+    assert DIVERGENCIA.search(_norm(blocos[1]['narracao']))
+    assert contar_como_versao(blocos, erros) == 0
+
+
+def test_gancho_com_pequena_sobra_passa_e_com_sobra_grande_nao():
+    from tronqueira.roteiro import checar_estrutura, _renumerar
+    def regras(n):
+        b = _renumerar([ato1()['blocos'], ato2()['blocos'], ato3()['blocos']])
+        b[0] = {**b[0], 'narracao': enchimento(n)}
+        return [e['regra'] for e in checar_estrutura(b, 2) if e['bloco'] == 1]
+    assert 'E1' not in regras(31) and 'E1' in regras(37)
