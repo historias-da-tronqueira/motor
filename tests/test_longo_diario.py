@@ -284,7 +284,8 @@ def test_retoma_embalagem_e_roteiro_que_as_regras_de_hoje_aprovam(monkeypatch):
     ep = ('EP-0035', 'FALHA', 'I16', '2026-12-23 17:55:06')
     assert ld.para_retomar(_banco_retomada([ep], [('EP-0035', 'FALHA', 'embalagem (texto): x')]), agora) == 'EP-0035'
     rot = [('EP-0035', 'FALHA', 'roteiro reprovado após 4 rodadas')]
-    monkeypatch.setattr(roteiro, 'reaproveitar_roteiro', lambda *a, **k: {'ok': True})
+    monkeypatch.setattr(roteiro, 'reaproveitar_roteiro',
+                        lambda con, *a, **k: {'ok': con.execute("SELECT 1 AS um").fetchone()['um'] == 1})
     assert ld.para_retomar(_banco_retomada([ep], rot), agora) == 'EP-0035'
     monkeypatch.setattr(roteiro, 'reaproveitar_roteiro', lambda *a, **k: {'ok': False})
     assert ld.para_retomar(_banco_retomada([ep], rot), agora) is None
