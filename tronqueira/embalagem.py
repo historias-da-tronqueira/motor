@@ -21,7 +21,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-from . import modelos
+from . import series, modelos
 from .execucao import CENA_PROIBIDA, SENSUAL, _norm
 from .roteiro import _chamar
 
@@ -199,6 +199,23 @@ def consertar(emb: dict, erros: list, protege_menor=False, pessoas=()) -> tuple:
     return emb, erros
 
 
+RADAR = Path(__file__).resolve().parents[1] / 'docs' / 'pesquisas' / 'radar' / 'radar.json'
+
+
+def titulos_em_alta(pauta: dict, caminho=None) -> list:
+    """Os títulos que mais puxam público hoje sobre o mesmo assunto, do radar de demanda (S09-15). Lista vazia sem radar."""
+    try:
+        import importlib.util
+        esp = importlib.util.spec_from_file_location('radar_demanda', Path(__file__).resolve().parents[1] / 'scripts' / 'radar_demanda.py')
+        radar = importlib.util.module_from_spec(esp)
+        esp.loader.exec_module(radar)
+        medidas = json.loads(Path(caminho or RADAR).read_text(encoding='utf-8'))
+        m = medidas.get(radar.consulta(pauta.get('protagonista'), pauta.get('titulo'), pauta.get('category'))) or {}
+        return [{'titulo': t['titulo'][:120], 'views_por_dia': round(t['views_dia'])} for t in m.get('top') or []][:3]
+    except Exception:   # noqa: BLE001  (é só referência: sem ela o pedido segue como antes)
+        return []
+
+
 def pedir(con, ep, rot, pauta: dict, protege_menor=False, pessoas=(), chamar=modelos.chamar,
           chamar_revisor=None) -> dict:
     """Pede a embalagem ao Sonnet e confere a forma e a promessa; com erro, pede de novo uma vez com a lista."""
@@ -208,6 +225,11 @@ def pedir(con, ep, rot, pauta: dict, protege_menor=False, pessoas=(), chamar=mod
             'protagonista_menor_de_idade': protege_menor,
             'roteiro': {'titulo_de_trabalho': rot.get('titulo_de_trabalho'), 'escaleta': rot.get('escaleta'),
                         'narracao': [b['narracao'] for b in rot['blocos']]}}
+    alta = titulos_em_alta(pauta)
+    if alta:
+        base['titulos_que_ja_puxam_publico'] = {
+            'como_usar': 'títulos de outros canais sobre o mesmo assunto: veja que palavras e que promessa o público procura. '
+                         'Não copie nem imite a frase; o título tem de prometer só o que este roteiro entrega.', 'lista': alta}
     erros = []
     for tentativa in (1, 2):
         pedido = {**base, 'erros_a_corrigir': erros} if erros else base
@@ -335,7 +357,7 @@ def _tempo(s: float) -> str:
 def capitulos(rot: dict, timeline: dict, nomes: list) -> list:
     """[(início em s, nome)] do começo de cada ato. O YouTube exige o primeiro em 00:00, três ou mais e 10 s cada."""
     inicios = {}
-    for b, c in zip(rot['blocos'], timeline['cenas']):
+    for b, c in zip(rot['blocos'], timeline['cenas'], strict=True):
         inicios.setdefault(b.get('ato', 1), c['inicio'])
     caps = [(0.0 if i == 0 else inicios[a], nomes[i] if i < len(nomes) else f'Parte {i + 1}')
             for i, a in enumerate(sorted(inicios))]
@@ -381,6 +403,8 @@ LIVRO = (links_livro(json.loads(_DISTRIBUICAO.read_text(encoding='utf-8'))) if _
 
 def descricao(emb: dict, rot: dict, caps: list, categoria: str | None = None) -> str:
     partes = [emb.get('gancho_descricao', '').strip(), '', emb.get('resumo', '').strip(), '']
+    if rot.get('serie'):
+        partes += [series.linha_da_descricao(rot['serie']), '']
     if rotulo(categoria):
         partes += [rotulo(categoria), '']
     if caps:

@@ -124,5 +124,6 @@ def alinhar(textos_blocos: list, transcricao: list, total_s: float) -> dict:
     palavras_por_bloco = [[] for _ in textos_blocos]
     for k, (ini_t, fim_t) in enumerate(tempos):
         palavras_por_bloco[dono[k]].append((original[k], round(ini_t, 3), round(fim_t, 3)))
-    return {'palavras': palavras_por_bloco, 'cortes': cortes, 'casadas': round(casadas, 3), 'sobras_inicio': sobras_inicio,
+    por_bloco = [round(sum(1 for k in par if dono[k] == i) / max(1, dono.count(i)), 2) for i in range(nblocos)]
+    return {'por_bloco': por_bloco, 'palavras': palavras_por_bloco, 'cortes': cortes, 'casadas': round(casadas, 3), 'sobras_inicio': sobras_inicio,
             'texto_sobras_inicio': ' '.join(w[0] for w in transcricao[:sobras_inicio]), 'sobras': sobras}

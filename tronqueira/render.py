@@ -439,6 +439,9 @@ def validar(video, tl: dict) -> dict:
     # quadros pretos acima de 0,5 s
     r = subprocess.run(['ffmpeg', '-v', 'info', '-nostats', '-i', str(video), '-vf', 'blackdetect=d=0.5:pix_th=0.05',
                         '-an', '-f', 'null', '-'], capture_output=True, text=True)
+    # o arquivo inteiro acabou de ser decodificado: erro de decodificação ou de tempo dos quadros reprova (S07-14)
+    if r.returncode or re.search(r'Error while decoding|Invalid data found|non monoton', r.stderr, re.I):
+        erros.append('o vídeo tem trecho que não decodifica')
     pretos = re.findall(r'black_start:([\d.]+)', r.stderr)
     if pretos:
         erros.append(f'quadros pretos em {pretos}')

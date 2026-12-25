@@ -142,14 +142,20 @@ def proxima_pauta(con, fila: list, semente: str = '') -> str | None:
     for p in fila:          # prioridade manual do titular, se houver (data/fila_longos.json)
         if p in existentes and p in com_parecer and p not in usadas:
             return p
-    livres = sorted(p for p in existentes if p in com_parecer and p not in usadas
+    from tronqueira import series
+    estados = {r[0]: r[1] for r in con.execute('SELECT pauta_id, state FROM episodes ORDER BY episode_id')}
+    continua = series.proxima_parte(estados)     # série começada: a parte seguinte vem antes de pauta nova
+    if continua in existentes and continua in com_parecer:
+        return continua
+    fora = series.reservadas(estados)
+    livres = sorted(p for p in existentes if p in com_parecer and p not in usadas and p not in fora
                     and existentes[p] != 'Umbanda Sagrada')   # linha sem longo publicado e fora da escolha automática
     if livres and semente:
         return pauta_por_dados(con, livres, existentes, semente)[0]
     # fila esgotada: pautas com parecer nunca usadas, alternando a linha do último longo
     ultima = con.execute("""SELECT t.linha FROM episodes e JOIN topics t ON t.pauta_id = e.pauta_id
                             ORDER BY e.episode_id DESC LIMIT 1""").fetchone()
-    livres = sorted(p for p in existentes if p in com_parecer and p not in usadas)
+    livres = sorted(p for p in existentes if p in com_parecer and p not in usadas and p not in fora)
     outras = [p for p in livres if not ultima or existentes[p] != ultima[0]]
     return (outras or livres or [None])[0]
 
@@ -307,6 +313,9 @@ def main():
     calendario = json.loads(Path(args.calendario).read_text(encoding='utf-8'))
     fila = json.loads(Path(args.fila).read_text(encoding='utf-8')).get('ordem', [])
     r = decidir(con, calendario, fila, agora, args.ocupada)
+    from tronqueira import pausa
+    if pausa.motivo(Path(args.calendario).parent / 'pausa.json'):
+        r = {**r, 'acoes': [], 'pausado': True}
     print(json.dumps(r, ensure_ascii=False, indent=1))
     if args.saida:
         Path(args.saida).write_text(json.dumps(r, ensure_ascii=False), encoding='utf-8')

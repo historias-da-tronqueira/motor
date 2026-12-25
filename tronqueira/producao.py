@@ -8,11 +8,12 @@ Se algo falha, o episódio vai para FALHA com o motivo, e a próxima chamada ret
 O que já foi pago (voz, imagens) fica na guarda (release privado do episódio) e nunca é gerado de novo: o
 livro-caixa reconhece a operação concluída e a guarda devolve o arquivo.
 """
+import functools
 import hashlib
 import json
 from pathlib import Path
 
-from . import cortes, direcao_arte, elenco, embalagem, midia, modelos, revisao_corte, montagem, portao_fontes, publicacao, render, revisao, visao
+from . import cortes, direcao_arte, elenco, embalagem, folha, midia, modelos, revisao_corte, montagem, portao_fontes, publicacao, render, revisao, visao
 from .estados import mudar_estado
 from .roteiro import gerar_roteiro, reaproveitar_roteiro
 
@@ -226,12 +227,14 @@ def produzir(con, ep: str, pasta: Path, guarda, minutos: int = 7, chamar=None, p
                     except Exception as e:   # noqa: BLE001  (sem retrato o episódio segue, só com a aparência em texto)
                         retratos = None
                         rel['etapas']['elenco'] = {'erro': str(e)[:200]}
+                conferir_cena = (functools.partial(conferir, retratos=retratos)
+                                 if retratos and conferir is visao.conferir else conferir)
                 if modelos.lote_ativo():      # 13/12: os retratos vão no lote também (reduzidos), sem perder o desconto
-                    falhas += _imagens_em_lote(con, ep, com_imagem, tradicao, pasta_img, guarda, pasta, conferir, extra,
-                                               retratos=retratos)
+                    falhas += _imagens_em_lote(con, ep, com_imagem, tradicao, pasta_img, guarda, pasta, conferir_cena,
+                                               extra, retratos=retratos)
                 for i in range(0, len(com_imagem), GRUPO_IMAGENS):   # o que o lote não entregou ou a visão reprovou
                     grupo = com_imagem[i:i + GRUPO_IMAGENS]
-                    r = midia.gerar_imagens_avulsas(con, ep, grupo, tradicao, pasta_img, conferir=conferir,
+                    r = midia.gerar_imagens_avulsas(con, ep, grupo, tradicao, pasta_img, conferir=conferir_cena,
                                                     retratos=retratos, **extra)
                     imgs.update(r['imagens'])
                     falhas += r['falhas']
@@ -276,6 +279,12 @@ def produzir(con, ep: str, pasta: Path, guarda, minutos: int = 7, chamar=None, p
                 return _falha(con, ep, rel, f"render reprovado: {v['erros']}")
             Path(v['srt']).replace(pasta / 'legendas.srt')
             guarda.guardar(pasta, ['video_1080p.mp4', 'legendas.srt', 'video_1080p.timeline.json'])
+            try:      # continuidade do vídeo pronto: só avisa (S05-16, S07-18)
+                tl = json.loads((pasta / 'video_1080p.timeline.json').read_text(encoding='utf-8'))
+                rel['etapas']['folha'] = folha.revisar(con, ep, pasta / 'video_1080p.mp4', tl, rot, pasta / 'folha.jpg')
+                guarda.guardar(pasta, ['folha.jpg'])
+            except Exception as e:   # noqa: BLE001
+                rel['etapas']['folha'] = {'erro': f'{type(e).__name__}: {e}'[:200]}
             # cortes verticais: falha aqui não segura o episódio (vai no relatório e pode ser refeita depois)
             try:
                 rel['etapas']['cortes'] = _cortar(con, ep, rot, cenas, pasta, guarda, chamar, centrar)

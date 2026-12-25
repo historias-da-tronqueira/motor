@@ -196,7 +196,25 @@ def gerar_voz_ato(con, episode_id, ato, blocos, pasta: Path, post=_post, transcr
             tokens = _tokens_audio(resp, segundos)
             op.concluir(_brl(tokens * VOZ_USD_POR_M_SAIDA / 1e6), resultado=str(wav_ato),
                         unidades={'tokens_audio': tokens, 'segundos': round(segundos, 1)})
-    return dividir_ato(wav_ato, blocos, pasta, transcrever=transcrever)
+    saida = dividir_ato(wav_ato, blocos, pasta, transcrever=transcrever)
+    ruins = _blocos_mal_ditos(wav_ato, blocos)
+    refeito = con.execute("SELECT 1 FROM operations WHERE op_id LIKE ?", (f'{episode_id}:voz:ato{ato}:r%',)).fetchone()
+    if ruins and not refeito:
+        # um bloco quase irreconhecível some na média do ato (S06-04, S06-05): regrava o ato uma vez, e só uma
+        print(f'voz: ato {ato} regravado, blocos com menos da metade das palavras reconhecida: {ruins}', flush=True)
+        wav_ato.unlink()
+        return gerar_voz_ato(con, episode_id, ato, blocos, pasta, post=post, transcrever=transcrever)
+    return saida
+
+
+def _blocos_mal_ditos(wav_ato: Path, blocos) -> list:
+    try:
+        d = json.loads(wav_ato.with_suffix('.alinhamento.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return []
+    return [b['ordem'] for b, f in zip(blocos, d.get('por_bloco') or [])
+            if d.get('metodo') == 'whisper' and len(b['narracao'].split()) >= 8 and f < 0.5]
+
 
 
 def dividir_ato(wav_ato: Path, blocos, pasta: Path, transcrever=None) -> dict:
@@ -211,7 +229,7 @@ def dividir_ato(wav_ato: Path, blocos, pasta: Path, transcrever=None) -> dict:
     try:
         transcricao = (transcrever or alinhamento.transcrever)(wav_ato)
         r = alinhamento.alinhar([b['narracao'] for b in blocos], transcricao, total)
-        diag = {'metodo': 'whisper', **{k: r[k] for k in ('casadas', 'sobras_inicio', 'texto_sobras_inicio', 'sobras')}}
+        diag = {'metodo': 'whisper', **{k: r[k] for k in ('casadas', 'por_bloco', 'sobras_inicio', 'texto_sobras_inicio', 'sobras')}}
         if r['casadas'] >= alinhamento.MIN_CASADAS:
             cortes = r['cortes']
             palavras_blocos = r['palavras']
@@ -360,6 +378,8 @@ def _correcao_anacronismo(parecer):
         return ''
     motivo = parecer.get('motivo')
     motivos = parecer.get('motivos')
+    if isinstance(motivos, list) and 'personagem_trocado' in motivos and 'anacronismo' not in motivos:
+        return ' The previous attempt drew a different person: match the reference faces, age, skin tone and clothing exactly.'
     if not isinstance(motivos, list) or 'anacronismo' not in motivos:
         return ''
     if not isinstance(motivo, str) or not motivo.strip():

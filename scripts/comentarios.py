@@ -11,7 +11,7 @@ from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ))
-from tronqueira import resposta_publica, youtube  # noqa: E402
+from tronqueira import pausa, resposta_publica, youtube  # noqa: E402
 
 CANAL = 'UCePukwDVZTfDIVCHhbu0Lgg'
 MAX_RESPOSTAS = 20
@@ -51,8 +51,7 @@ def listar(dias: int = 14) -> list:
             respostas = (t.get('replies') or {}).get('comments', [])
             if any((c['snippet'].get('authorChannelId') or {}).get('value') == CANAL for c in respostas):
                 continue
-            out.append({'parent_id': top['id'], 'video_id': s.get('videoId'), 'autor': s.get('authorDisplayName'),
-                        'texto': s.get('textDisplay', '')[:1500], 'publicado_em': s['publishedAt'],
+            out.append({'parent_id': top['id'], 'video_id': s.get('videoId'), 'texto': s.get('textDisplay', '')[:1500], 'publicado_em': s['publishedAt'],
                         'curtidas': s.get('likeCount', 0)})
         pagina = j.get('nextPageToken')
         if parar or not pagina:
@@ -60,16 +59,52 @@ def listar(dias: int = 14) -> list:
     return out
 
 
+def respostas_de_hoje(rq, h, agora=None) -> int:
+    """Quantas respostas o canal já deu hoje (dia de Brasília), nas 100 conversas mais recentes: o limite de 20 vale por
+    dia, não por execução (S13-08)."""
+    hoje = ((agora or datetime.now(timezone.utc)) - timedelta(hours=3)).date()
+    r = rq.get(f'{youtube.API}/commentThreads', headers=h, timeout=60, params={
+        'part': 'replies', 'allThreadsRelatedToChannelId': CANAL, 'maxResults': 100, 'order': 'time'})
+    r.raise_for_status()
+    n = 0
+    for t in r.json().get('items', []):
+        for c in (t.get('replies') or {}).get('comments', []):
+            s = c['snippet']
+            quando = datetime.fromisoformat(s['publishedAt'].replace('Z', '+00:00')) - timedelta(hours=3)
+            n += (s.get('authorChannelId') or {}).get('value') == CANAL and quando.date() == hoje
+    return n
+
+
+def impedimento(rq, h, parent_id: str):
+    """Por que não responder: a conversa não é de vídeo do canal (S13-05) ou já tem resposta dele (S13-07)."""
+    r = rq.get(f'{youtube.API}/commentThreads', headers=h, timeout=60, params={'part': 'snippet,replies', 'id': parent_id})
+    r.raise_for_status()
+    itens = r.json().get('items') or []
+    if not itens:
+        return 'comentário não encontrado'
+    if itens[0]['snippet'].get('channelId') != CANAL:
+        return 'não é de um vídeo do canal'
+    if any((c['snippet'].get('authorChannelId') or {}).get('value') == CANAL
+           for c in (itens[0].get('replies') or {}).get('comments', [])):
+        return 'o canal já respondeu'
+    return None
+
+
 def responder(itens: list) -> list:
     rq = _req()
     tk = youtube.token_do_canal()
     h = {'Authorization': f'Bearer {tk}'}
     feitos = []
-    for it in itens[:MAX_RESPOSTAS]:
+    vagas = max(0, MAX_RESPOSTAS - respostas_de_hoje(rq, h))
+    for it in itens[:vagas]:
         texto = (it.get('texto') or '').strip()
         barrado = resposta_publica.checar(texto, MAX_CHARS)          # trava de código antes de publicar (S13-03)
         if not it.get('parent_id') or barrado:
             feitos.append({**it, 'ok': False, 'erro': 'barrado: ' + ('; '.join(barrado) or 'sem parent_id')})
+            continue
+        porque = impedimento(rq, h, it['parent_id'])
+        if porque:
+            feitos.append({'parent_id': it['parent_id'], 'ok': True, 'pulado': porque})
             continue
         r = rq.post(f'{youtube.API}/comments', params={'part': 'snippet'}, headers=h, timeout=60,
                     json={'snippet': {'parentId': it['parent_id'], 'textOriginal': texto}})
@@ -99,6 +134,8 @@ def perguntar(itens: list) -> list:
 
 def main():
     acao = sys.argv[1]
+    if acao != 'listar':
+        pausa.parar_se_pausado('comentarios')
     if acao == 'listar':
         dias = int(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[2] == '--dias' else 14
         res = listar(dias)

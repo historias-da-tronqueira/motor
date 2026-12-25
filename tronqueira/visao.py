@@ -4,6 +4,7 @@ O gerador às vezes escreve letras na imagem, erra mãos e rostos, desenha coisa
 cena pedida. O Gemini Flash-Lite olha a imagem pronta ao lado do que o bloco pediu e responde num formulário fechado.
 Reprovada, a imagem é gerada de novo (até 3 tentativas novas por bloco). Custa cerca de R$ 0,01 por imagem.
 """
+import base64
 import json
 import re
 from pathlib import Path
@@ -32,7 +33,8 @@ def julgar(r: dict) -> dict:
     # Sinal de defeito vale também como texto ("true", "sim"); nota fora de 1..5 vale 0 (auditoria S18-04).
     def sim(v):
         return v is True or (isinstance(v, str) and v.strip().lower() in ('true', 'sim', 'yes'))
-    motivos = [k for k in ('texto_ou_marca', 'defeito_de_corpo', 'elemento_proibido', 'anacronismo') if sim(r.get(k))]
+    motivos = [k for k in ('texto_ou_marca', 'defeito_de_corpo', 'elemento_proibido', 'anacronismo', 'personagem_trocado')
+               if sim(r.get(k))]
     try:
         fiel = int(r.get('fiel_a_cena') or 0)
     except (TypeError, ValueError):
@@ -44,15 +46,38 @@ def julgar(r: dict) -> dict:
     return {'ok': not motivos, 'motivos': motivos, 'fiel_a_cena': fiel, 'motivo': r.get('motivo')}
 
 
-def conferir(con, op_id: str, imagem: Path, bloco: dict, chamar=modelos.chamar) -> dict:
+PERSONAGEM = ('true só se a pessoa da cena é claramente outra: idade, sexo, cor de pele, barba ou roupa principal diferentes do '
+              'retrato. Rosto de lado, no escuro, de costas ou pequeno demais para comparar: false')
+
+
+def _so_personagem_e_ja_refeita(op_id: str, j: dict) -> bool:
+    """Trocar de rosto vale uma nova tentativa ou duas, não o episódio: da 2ª avulsa em diante só avisa."""
+    m = re.search(r':r(\d+)$', op_id)
+    return j['motivos'] == ['personagem_trocado'] and bool(m) and int(m.group(1)) >= 2
+
+
+def conferir(con, op_id: str, imagem: Path, bloco: dict, chamar=modelos.chamar, retratos=None) -> dict:
+    """Com `retratos` (elenco), a visão recebe também o retrato de quem aparece na cena e diz se é a mesma pessoa
+    (auditoria S05-02, S18-06)."""
+    from . import elenco
     tela = bloco.get('tela') or {}
     pedido = {'cena_pedida': tela.get('imagem'), 'narracao_do_trecho': bloco.get('narracao')}
+    formato = dict(FORMATO)
+    nomes = [n for n in (tela.get('personagens') or []) if isinstance(n, str) and elenco.chave(n) in (retratos or {})]
+    nomes = nomes[:elenco.MAX_POR_CENA]
+    if nomes:
+        pedido['imagens'] = ['imagem 1: a cena a conferir'] + [f'imagem {i}: retrato de {n}, só para comparar a pessoa'
+                                                               for i, n in enumerate(nomes, 2)]
+        formato['personagem_trocado'] = PERSONAGEM
     if tela.get('epoca'):
         pedido['lugar_e_epoca'] = tela['epoca']      # S05-04: o anacronismo é julgado contra o lugar e a época da cena
-    usuario = json.dumps({**pedido, 'formato_da_resposta': FORMATO}, ensure_ascii=False)
+    usuario = json.dumps({**pedido, 'formato_da_resposta': formato}, ensure_ascii=False)
     dados = Path(imagem).read_bytes()
+    if nomes:
+        dados = [('image/png', dados)] + [(m, base64.b64decode(d)) for m, d in
+                                          (elenco._compacto(retratos[elenco.chave(n)]) for n in nomes)]
     # imagem de 1920x1080 ≈ 1.300 tokens de entrada; folga para a resposta curta
-    estimativa = modelos.custo_centavos(MODELO, {'input_tokens': 2500, 'output_tokens': 400}) + 1
+    estimativa = modelos.custo_centavos(MODELO, {'input_tokens': 2500 + 1200 * len(nomes), 'output_tokens': 400}) + 1
     with operacao(con, op_id, MODELO, estimativa) as op:
         if op.resultado_existente:
             try:
@@ -73,6 +98,8 @@ def conferir(con, op_id: str, imagem: Path, bloco: dict, chamar=modelos.chamar) 
                     op.concluir(custo, resultado=json.dumps(j), unidades=e.uso)
                     return j
         j = julgar(resp)
+        if _so_personagem_e_ja_refeita(op_id, j):
+            j = {**j, 'ok': True, 'aviso': 'personagem diferente do retrato, aceito depois de refazer'}
         op.concluir(custo + modelos.custo_centavos(MODELO, uso), resultado=json.dumps(j, ensure_ascii=False), unidades=uso)
         return j
 

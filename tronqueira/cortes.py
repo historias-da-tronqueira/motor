@@ -59,7 +59,7 @@ def blocos_com_tempo(rot: dict, tl: dict) -> list:
     return [{'bloco': b['ordem'], 'funcao': b.get('funcao'), 'inicio_s': round(c['inicio'], 1),
              'fim_s': round(c['inicio'] + c['duracao_s'], 1), 'duracao_s': round(c['duracao_s'], 1),
              'narracao': b['narracao']}
-            for b, c in zip(rot['blocos'], tl['cenas'])]
+            for b, c in zip(rot['blocos'], tl['cenas'], strict=True)]
 
 
 def checar(cortes: list, rot: dict, tl: dict) -> list:
