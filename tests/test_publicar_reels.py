@@ -498,3 +498,21 @@ def test_corte_longo_vira_story_de_59_segundos(tmp_path):
     assert pr.para_story(curto) == (curto, False)
     saida, cortado = pr.para_story(longo)
     assert cortado and pr.para_story(saida) == (saida, False)
+
+
+def test_story_cortado_tem_link_proprio(tmp_path):
+    import subprocess
+    import pytest
+    import publicar_reels as pr
+    arq, feitos = tmp_path / 'story_EP-0005_corte_5.mp4', []
+    arq.write_bytes(b'v')
+    it = {'episodio': 'EP-0005', 'n': 5, 'arquivo': 'corte_5.mp4'}
+    u = pr.url_do_story(it, arq, rodar=lambda c, **k: feitos.append(c),
+                        assinar=lambda ep, nome, exato: f'https://x/{ep}/{nome}/{exato}')
+    assert u == 'https://x/EP-0005/stories__corte_5.mp4/True'
+    assert feitos[0][:4] == ['gh', 'release', 'upload', 'midia-EP-0005'] and (tmp_path / 'stories__corte_5.mp4').exists()
+
+    def falha(*a, **k):
+        raise subprocess.CalledProcessError(1, 'gh', stderr='sem permissão')
+    with pytest.raises(RuntimeError, match='sem permissão'):
+        pr.url_do_story(it, arq, rodar=falha)

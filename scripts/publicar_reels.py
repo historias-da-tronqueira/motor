@@ -302,6 +302,22 @@ def para_story(arq, limite: float = 60.0) -> tuple:
     return saida, True
 
 
+def url_do_story(it: dict, arq, rodar=subprocess.run, assinar=None) -> str:
+    """Guarda o corte de 59 s no release do episódio e devolve o link assinado. O envio direto dos bytes falha sempre na
+    Meta (ProcessingFailedError, visto de 21 a 25/12/2026): sem link próprio, o story cortado nunca sairia."""
+    from agenda_manual import repo_dados, url_assinada
+    nome = f"stories__corte_{it['n']}.mp4"
+    destino = Path(arq).with_name(nome)
+    if destino != Path(arq):
+        destino.write_bytes(Path(arq).read_bytes())
+    try:
+        rodar(['gh', 'release', 'upload', f"midia-{it['episodio']}", str(destino), '-R', repo_dados(), '--clobber'],
+              check=True, capture_output=True, text=True)
+        return (assinar or url_assinada)(it['episodio'], nome, exato=True)
+    except (SystemExit, subprocess.CalledProcessError) as e:     # SystemExit derrubaria o publicador inteiro
+        raise RuntimeError(f"link do story: {str(getattr(e, 'stderr', '') or e)[:200]}") from e
+
+
 def _story(con, it: dict, st, cfg: dict, http, envio, baixar, pasta: Path, conferir: bool) -> tuple:
     """Repete o Reel do item nos stories. Nunca levanta: erro no story não desfaz nem segura o Reel."""
     ep, q, chave = it['episodio'], quando(it), f"ig_story_{it['n']}"
@@ -314,8 +330,8 @@ def _story(con, it: dict, st, cfg: dict, http, envio, baixar, pasta: Path, confe
     _registrar(con, ep, chave, q, 'enviando')
     try:
         arq, cortado = para_story(baixar(it, pasta))
-        # o link leva ao corte inteiro: só serve de reserva quando ele já cabe no story
-        extra = {'link': lambda: url_do_corte(it)} if getattr(envio, 'ACEITA_LINK', False) and not cortado else {}
+        extra = ({'link': (lambda: url_do_story(it, arq)) if cortado else (lambda: url_do_corte(it))}
+                 if getattr(envio, 'ACEITA_LINK', False) else {})
         ident = envio.story_instagram(arq, cfg, http, **extra)
         _registrar(con, ep, chave, q, 'ok', id_externo=str(ident))
         return ep, chave, f'ok {ident}'
