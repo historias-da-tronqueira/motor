@@ -480,3 +480,21 @@ def test_fila_devolve_quem_perdeu_a_vaga(tmp_path):
     b.write_text(json.dumps([{**ATRASADO, 'dia': ITEM['dia'], 'hora': ITEM['hora']}]))
     assert len(pr.carregar_agenda([str(a), str(b)], sobra)) == 1
     assert [i['episodio'] for i in sobra] == ['EP-0016']
+
+
+def test_corte_longo_vira_story_de_59_segundos(tmp_path):
+    import shutil
+    import subprocess
+    import pytest
+    import publicar_reels as pr
+    if not shutil.which('ffmpeg'):
+        pytest.skip('sem ffmpeg')
+    def video(nome, s):
+        f = tmp_path / nome
+        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', f'color=s=90x160:r=5:d={s}', '-f', 'lavfi',
+                        '-i', f'anullsrc=d={s}', '-shortest', str(f)], check=True)
+        return f
+    curto, longo = video('a.mp4', 5), video('b.mp4', 66)
+    assert pr.para_story(curto) == (curto, False)
+    saida, cortado = pr.para_story(longo)
+    assert cortado and pr.para_story(saida) == (saida, False)

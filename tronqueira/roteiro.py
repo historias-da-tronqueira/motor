@@ -31,6 +31,9 @@ FECHAMENTO_FIXO = 'A vela apagou. Mas a história continua andando por aí.'
 PALAVRAS_POR_MINUTO = 140         # Algenib, ritmo natural, ato inteiro com pausas (Whisper, 14/11/2026: 141)
 MAX_PALAVRAS_BLOCO = 42           # ~18 s de narração por imagem (pedido: 20 a 38)
 MAX_PALAVRAS_GANCHO = 30          # gancho frio de até ~20 s
+# 25/12/2026: o pedido continua o mesmo, mas o portão aceita uma sobra. De 22 a 24/12 dois roteiros pagos foram para o lixo
+# por um gancho de 31 palavras e por um bloco de 43 a 50. Com a montagem viva, bloco mais longo ganha mais planos.
+SOBRA_GANCHO, SOBRA_BLOCO = 6, 14
 ATOS = 3
 PESO_ATOS = (0.25, 0.50, 0.25)   # começo, meio e fim
 MAX_RODADAS_REESCRITA = 3
@@ -286,14 +289,14 @@ def limite_do_bloco(i: int, total: int) -> int:
     marca do narrador, não texto do roteirista. Em 23/11 o EP-0007 travou só porque o último bloco tinha 38 palavras
     próprias + as 10 do fechamento (48 > 42), e três reescritas pagas não resolveram."""
     extra = len(FECHAMENTO_FIXO.split()) if i == total - 1 else len(ABERTURA_FIXA.split()) if i == 1 else 0
-    return MAX_PALAVRAS_BLOCO + extra
+    return MAX_PALAVRAS_BLOCO + SOBRA_BLOCO + extra
 
 
 def checar_estrutura(blocos: list, minutos: int) -> list:
     erros = []
     if len(blocos) < 4:
         return [{'bloco': None, 'regra': 'E0', 'msg': 'roteiro com menos de 4 blocos'}]
-    if blocos[0].get('funcao') != 'gancho' or len((blocos[0].get('narracao') or '').split()) > MAX_PALAVRAS_GANCHO:
+    if blocos[0].get('funcao') != 'gancho' or len((blocos[0].get('narracao') or '').split()) > MAX_PALAVRAS_GANCHO + SOBRA_GANCHO:
         erros.append({'bloco': 1, 'regra': 'E1', 'msg': f'o bloco 1 deve ser o gancho frio, com até {MAX_PALAVRAS_GANCHO} palavras'})
     if not (blocos[1].get('narracao') or '').startswith(ABERTURA_FIXA):
         erros.append({'bloco': 2, 'regra': 'E1', 'msg': f'o bloco 2 deve começar com "{ABERTURA_FIXA}"'})
@@ -305,10 +308,28 @@ def checar_estrutura(blocos: list, minutos: int) -> list:
     for i, b in enumerate(blocos):
         if len((b.get('narracao') or '').split()) > limite_do_bloco(i, len(blocos)):
             erros.append({'bloco': b.get('ordem'), 'regra': 'E4',
-                          'msg': f'bloco com mais de {limite_do_bloco(i, len(blocos))} palavras: divida em duas imagens'})
+                          'msg': f'bloco com mais de {limite_do_bloco(i, len(blocos))} palavras: encurte ou divida em dois blocos'})
         if not b.get('funcao'):
             erros.append({'bloco': b.get('ordem'), 'regra': 'E5', 'msg': 'bloco sem função dramática'})
     return erros
+
+
+VERSAO = 'Há quem conte assim: '
+
+
+def contar_como_versao(blocos: list, erros: list) -> int:
+    """Conserto sem modelo: o bloco com afirmação contestada (R3) ganha a moldura de versão que o portão pede. É o que o
+    guia manda dizer; faltava só a frase (EP-0038, 24/12/2026). Devolve quantos blocos mudou; o portão confere de novo."""
+    alvo = {e['bloco'] for e in erros if e['regra'] == 'R3' and 'contestada' in e['msg']}
+    n = 0
+    for b in blocos:
+        t = b.get('narracao') or ''
+        if b.get('ordem') not in alvo or VERSAO in t or b.get('funcao') == 'gancho':
+            continue
+        b['narracao'] = (f'{ABERTURA_FIXA} {VERSAO}{t[len(ABERTURA_FIXA):].strip()}' if t.startswith(ABERTURA_FIXA)
+                         else VERSAO + t)
+        n += 1
+    return n
 
 
 # 22/12/2026: nos 9 longos com curva de retenção, a mediana cai de 76% aos 15 s para 43% aos 60 s e depois quase não
@@ -479,9 +500,13 @@ def gerar_roteiro(con, episode_id: str, modelo: str = 'claude-sonnet-5-5', minut
                'titulo_de_trabalho': escaleta.get('titulo_de_trabalho'), 'escaleta': escaleta, 'blocos': blocos,
                'direcao_de_arte': direcao,
                'minutos': minutos, 'estrutura': estrutura, 'abertura': abertura}
-        portao = avaliar(rot, claims, autores)
-        erros = (checar_estrutura(blocos, minutos) + portao['erros'] + avaliar_execucao(blocos, pessoas, protege_menor=menor)
-                 + continuidade.conferir(escaleta, blocos))
+        def _portoes():
+            p = avaliar(rot, claims, autores)
+            return p, (checar_estrutura(blocos, minutos) + p['erros']
+                       + avaliar_execucao(blocos, pessoas, protege_menor=menor) + continuidade.conferir(escaleta, blocos))
+        portao, erros = _portoes()
+        if rodada == MAX_RODADAS_REESCRITA and contar_como_versao(blocos, erros):
+            portao, erros = _portoes()
         if rodada < MAX_RODADAS_REESCRITA - 1:
             erros = erros + abertura_enrola(blocos)
         historico.append({'rodada': rodada, 'atos_escritos': alvo_atos, 'erros': len(erros),
@@ -514,10 +539,10 @@ def gerar_roteiro(con, episode_id: str, modelo: str = 'claude-sonnet-5-5', minut
     return {'ok': False, 'estado': 'FALHA', 'script_id': script_id, 'historico': historico, 'ultimos_erros': erros}
 
 
-def reaproveitar_roteiro(con, episode_id: str, minutos: int) -> dict:
+def reaproveitar_roteiro(con, episode_id: str, minutos: int, gravar: bool = True) -> dict:
     """Antes de pagar um roteiro novo, confere de novo a última versão reprovada com as regras de hoje. Se uma regra
     foi corrigida depois da reprovação (como o E4 das frases fixas em 23/11), o roteiro já pago é aproveitado.
-    Não chama modelo nenhum."""
+    Não chama modelo nenhum. Com gravar=False só responde se dá para aproveitar."""
     r = con.execute('SELECT script_id, body_json, gate_result FROM script_versions WHERE episode_id = ? '
                     'ORDER BY version DESC LIMIT 1', (episode_id,)).fetchone()
     if r is None:
@@ -535,6 +560,13 @@ def reaproveitar_roteiro(con, episode_id: str, minutos: int) -> dict:
     erros = (checar_estrutura(blocos, min_rot) + portao['erros']
              + avaliar_execucao(blocos, pessoas_reais(con, pauta), protege_menor=protege_menor(con, pauta))
              + continuidade.conferir(esc, blocos))
+    if contar_como_versao(blocos, erros):
+        portao = avaliar(rot, carregar_claims(con), autores_da_pauta(con, pauta))
+        erros = (checar_estrutura(blocos, min_rot) + portao['erros']
+                 + avaliar_execucao(blocos, pessoas_reais(con, pauta), protege_menor=protege_menor(con, pauta))
+                 + continuidade.conferir(esc, blocos))
+    if not erros and not gravar:
+        return {'ok': True}
     if erros:
         return {'ok': False, 'motivo': 'continua reprovado', 'regras': sorted({e['regra'] for e in erros})}
     rot['descricao_fontes'] = descricao_fontes(con, portao['claims_usadas'])

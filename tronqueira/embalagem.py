@@ -180,6 +180,25 @@ def encurtar_textos(con, ep, thumbs: list, numeros: set, chamar=modelos.chamar) 
     return saida
 
 
+def consertar(emb: dict, erros: list, protege_menor=False, pessoas=()) -> tuple:
+    """Consertos sem modelo (25/12/2026): faltou nome de capítulo, entra "Parte N", que capitulos() já usa; título
+    reprovado dá lugar ao primeiro alternativo que passa na forma. A promessa do título novo é conferida em seguida."""
+    emb = dict(emb)
+    if any(e.startswith('são 3 capítulos') for e in erros):
+        nomes = [c for c in (emb.get('capitulos') or []) if isinstance(c, str) and c.strip()][:3]
+        emb['capitulos'] = nomes + [f'Parte {n}' for n in range(len(nomes) + 1, 4)]
+        erros = [e for e in erros if not e.startswith('são 3 capítulos')]
+    do_titulo = [e for e in erros if e.startswith(('título', 'falta o título', 'promessa no título'))]
+    if do_titulo:
+        for alt in emb.get('titulos_alternativos') or []:
+            novo = {**emb, 'titulo': alt}
+            if isinstance(alt, str) and not any(e.startswith(('título', 'falta o título'))
+                                                for e in checar(novo, protege_menor, pessoas)):
+                emb, erros = novo, [e for e in erros if e not in do_titulo]
+                break
+    return emb, erros
+
+
 def pedir(con, ep, rot, pauta: dict, protege_menor=False, pessoas=(), chamar=modelos.chamar,
           chamar_revisor=None) -> dict:
     """Pede a embalagem ao Sonnet e confere a forma e a promessa; com erro, pede de novo uma vez com a lista."""
@@ -201,6 +220,7 @@ def pedir(con, ep, rot, pauta: dict, protege_menor=False, pessoas=(), chamar=mod
             return {'ok': True, 'embalagem': emb}
     # Só as thumbnails erradas? Fica com as boas (ao menos uma) em vez de travar o episódio (EP-0004, 15/11/2026:
     # a thumbnail 2 veio com 6 palavras nas duas tentativas). As que sobram também passam pela promessa.
+    emb, erros = consertar(emb, erros, protege_menor, pessoas)
     if all(e.startswith('thumbnail ') or e.endswith('thumbnails (são 3)') for e in erros):
         thumbs = emb.get('thumbnails') or []
         ruins = {int(m.group(1)) for e in erros for m in [re.match(r'thumbnail (\d)', e)] if m}

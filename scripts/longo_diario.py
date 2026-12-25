@@ -29,6 +29,7 @@ import json
 import os
 import sqlite3
 import subprocess
+import sys
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
@@ -177,6 +178,24 @@ RETOMAR_DIAS = 12          # passa da virada do mês, quando o teto mensal do fo
 RETOMAR_FALHAS = 3         # episódio que falhou nas imagens mais vezes que isto espera decisão
 
 
+def _da_para_retomar(con, ep: str, motivo: str) -> bool:
+    """Falta de imagem e texto de embalagem se resolvem retomando. Roteiro reprovado só volta se as regras de hoje já o
+    aprovam sem pagar nada (25/12/2026: quatro roteiros pagos pararam por detalhe de forma)."""
+    if motivo.startswith(('faltaram imagens', 'embalagem (texto)')):
+        return True
+    if not motivo.startswith('roteiro reprovado'):
+        return False
+    try:
+        raiz = str(Path(__file__).resolve().parents[1])
+        if raiz not in sys.path:
+            sys.path.insert(0, raiz)
+        from tronqueira.roteiro import reaproveitar_roteiro
+        return bool(reaproveitar_roteiro(con, ep, 7, gravar=False).get('ok'))
+    except Exception as e:   # noqa: BLE001
+        print(f'{ep}: não deu para reavaliar o roteiro ({type(e).__name__}: {e})')
+        return False
+
+
 def para_retomar(con, agora: datetime) -> str | None:
     """O episódio mais antigo que parou depois do roteiro pago: em MIDIA ou RENDER (a execução caiu), ou em FALHA por
     falta de imagem."""
@@ -187,7 +206,7 @@ def para_retomar(con, agora: datetime) -> str | None:
         for ep, estado in linhas:
             falhas = [r[0] or '' for r in con.execute(
                 "SELECT reason FROM episode_events WHERE episode_id = ? AND to_state = 'FALHA' ORDER BY id", (ep,))]
-            if estado == 'FALHA' and not (falhas and falhas[-1].startswith('faltaram imagens')):
+            if estado == 'FALHA' and not (falhas and _da_para_retomar(con, ep, falhas[-1])):
                 continue
             if len(falhas) < RETOMAR_FALHAS:
                 return ep
