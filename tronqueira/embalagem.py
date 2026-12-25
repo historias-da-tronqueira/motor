@@ -162,13 +162,13 @@ SISTEMA_ENCURTAR = (
     'ritual. Responda só com JSON: {"textos": {"<número>": ["LINHA 1", "LINHA 2"]}}.')
 
 
-def encurtar_textos(con, ep, thumbs: list, numeros: set, chamar=modelos.chamar) -> list:
+def encurtar_textos(con, ep, thumbs: list, numeros: set, chamar=modelos.chamar, rodada='') -> list:
     """Último recurso quando só o tamanho do texto reprova (EP-0013, 04/12/2026: as três thumbnails vieram com 5 e 6
     palavras nas duas tentativas). Uma chamada curta reescreve só esses textos; cena e família ficam. Quem decide se
     passou é o portão de sempre."""
     pedido = json.dumps({'tarefa': 'encurtar_thumbnails', 'textos': {str(i): thumbs[i - 1].get('texto') for i in sorted(numeros) if i <= len(thumbs)}},
                         ensure_ascii=False)
-    r = _chamar(con, f'{ep}:embalagem:encurtar', MODELO, SISTEMA_ENCURTAR, pedido, 400, chamar)
+    r = _chamar(con, f'{ep}:embalagem:{rodada}encurtar', MODELO, SISTEMA_ENCURTAR, pedido, 400, chamar)
     novos = (r or {}).get('textos') if isinstance(r, dict) else None
     if not isinstance(novos, dict):
         return thumbs
@@ -202,6 +202,25 @@ def consertar(emb: dict, erros: list, protege_menor=False, pessoas=()) -> tuple:
 RADAR = Path(__file__).resolve().parents[1] / 'docs' / 'pesquisas' / 'radar' / 'radar.json'
 
 
+def aparar_texto(linhas: list) -> list:
+    """Texto de miniatura comprido demais, sem modelo: fica a primeira linha que sozinha cabe no padrão ("Siga o cego / ou
+    se perca" vira "Siga o cego"). Sem linha que sirva, devolve como veio e o portão decide."""
+    for l in linhas or []:
+        if isinstance(l, str) and 2 <= len(l.split()) <= 4 and len(l.strip()) <= 16:
+            return [l.strip()]
+    return linhas
+
+
+def _rodada(con, ep: str) -> str:
+    """Prefixo das operações. Episódio que já parou na embalagem pede uma embalagem nova: a resposta reprovada está paga e
+    guardada, e relê-la reprovaria igual para sempre (EP-0020, 15 e 25/12/2026)."""
+    if con is None:
+        return ''
+    n = con.execute("SELECT COUNT(*) FROM episode_events WHERE episode_id=? AND to_state='FALHA' AND reason LIKE 'embalagem (texto)%'",
+                    (ep,)).fetchone()[0]
+    return f'r{n}:' if n else ''
+
+
 def titulos_em_alta(pauta: dict, caminho=None) -> list:
     """Os títulos que mais puxam público hoje sobre o mesmo assunto, do radar de demanda (S09-15). Lista vazia sem radar."""
     try:
@@ -230,14 +249,14 @@ def pedir(con, ep, rot, pauta: dict, protege_menor=False, pessoas=(), chamar=mod
         base['titulos_que_ja_puxam_publico'] = {
             'como_usar': 'títulos de outros canais sobre o mesmo assunto: veja que palavras e que promessa o público procura. '
                          'Não copie nem imite a frase; o título tem de prometer só o que este roteiro entrega.', 'lista': alta}
-    erros = []
+    erros, rodada = [], _rodada(con, ep)
     for tentativa in (1, 2):
         pedido = {**base, 'erros_a_corrigir': erros} if erros else base
-        emb = _chamar(con, f'{ep}:embalagem:t{tentativa}', MODELO, SISTEMA, json.dumps(pedido, ensure_ascii=False),
+        emb = _chamar(con, f'{ep}:embalagem:{rodada}t{tentativa}', MODELO, SISTEMA, json.dumps(pedido, ensure_ascii=False),
                       3000, chamar) or {}
         erros = checar(emb, protege_menor, pessoas)
         if not erros:
-            erros = conferir_promessa(con, ep, emb, rot, tentativa, revisor)
+            erros = conferir_promessa(con, ep, emb, rot, f'{rodada}{tentativa}', revisor)
         if not erros:
             return {'ok': True, 'embalagem': emb}
     # Só as thumbnails erradas? Fica com as boas (ao menos uma) em vez de travar o episódio (EP-0004, 15/11/2026:
@@ -252,18 +271,30 @@ def pedir(con, ep, rot, pauta: dict, protege_menor=False, pessoas=(), chamar=mod
         boas = _boas(thumbs, ruins)
         # Nenhuma serve e o defeito é só o tamanho do texto: uma chamada curta reescreve esses textos.
         if not boas and ruins and all(TAMANHO_TEXTO.search(e) for e in erros):
-            emb = {**emb, 'thumbnails': encurtar_textos(con, ep, thumbs, ruins, chamar)}
+            emb = {**emb, 'thumbnails': encurtar_textos(con, ep, thumbs, ruins, chamar, rodada)}
             thumbs = emb['thumbnails']
             boas = _boas(thumbs, set())
-        if boas:
+            if not boas:
+                thumbs = [{**th, 'texto': aparar_texto(th.get('texto'))} for th in thumbs]
+                emb = {**emb, 'thumbnails': thumbs}
+                boas = _boas(thumbs, set())
+        # título que promete demais dá lugar aos alternativos, um de cada vez, e cada um passa pela mesma conferência
+        titulos = [emb.get('titulo')] + [a for a in emb.get('titulos_alternativos') or [] if isinstance(a, str) and a != emb.get('titulo')
+                                         and not any(e.startswith(('título', 'falta o título'))
+                                                     for e in checar({**emb, 'titulo': a}, protege_menor, pessoas))]
+        for k, titulo in enumerate(titulos[:3] if boas else []):
+            emb = {**emb, 'titulo': titulo}
             reduzida = {**emb, 'thumbnails': boas}
-            promessa = conferir_promessa(con, ep, reduzida, rot, 'final', revisor)
+            promessa = conferir_promessa(con, ep, reduzida, rot, f'{rodada}final' + (f'-alt{k}' if k else ''), revisor)
+            if any(e.startswith('promessa no título') for e in promessa) and k + 1 < len(titulos[:3]):
+                continue
             if not any(not e.startswith('thumbnail ') for e in promessa):
                 ruins2 = {int(m.group(1)) for e in promessa for m in [re.match(r'thumbnail (\d)', e)] if m}
                 finais = [th for i, th in enumerate(boas, 1) if i not in ruins2]
                 if finais:
                     return {'ok': True, 'embalagem': {**emb, 'thumbnails': finais}, 'avisos': erros + promessa}
             erros = erros + promessa
+            break
     return {'ok': False, 'embalagem': emb, 'erros': erros}
 
 

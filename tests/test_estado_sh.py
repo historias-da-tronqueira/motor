@@ -53,14 +53,63 @@ def test_primeira_execucao_cria_e_grava(repos):
     assert 'gravado' in _sh(a, 'gravar', 'e.db').stdout
 
 
-def test_nao_grava_por_cima_de_outro_escritor(repos):
+def _linhas(cwd, sql):
+    con = sqlite3.connect(cwd)
+    try:
+        return con.execute(sql).fetchall()
+    finally:
+        con.close()
+
+
+def test_dois_escritores_ao_mesmo_tempo_nao_perdem_nada(repos):
+    """A produção leva 1 hora e os Reels gravam no meio (25/12/2026): as duas gravações ficam."""
+    a, b = repos
     a, b = repos
     _sh(a, 'baixar', 'e.db'); _banco(a / 'e.db', 1); _sh(a, 'gravar', 'e.db')
     _sh(a, 'baixar', 'e.db'); _sh(b, 'baixar', 'e.db')
     _banco(b / 'e.db', 2); _sh(b, 'gravar', 'e.db')          # o outro escritor grava primeiro
     _banco(a / 'e.db', 3)
+    r = _sh(a, 'gravar', 'e.db')
+    assert 'juntado' in r.stdout and 'gravado' in r.stdout
+    _sh(b, 'baixar', 'e.db')
+    assert sorted(_linhas(b / 'e.db', 'SELECT v FROM t')) == [(1,), (2,), (3,)]
+
+
+def _sql(caminho, *comandos):
+    con = sqlite3.connect(caminho)
+    for c in comandos:
+        con.execute(c)
+    con.commit()
+    con.close()
+
+
+def test_mesma_linha_mudada_pelos_dois_continua_parando(repos):
+    a, b = repos
+    _sh(a, 'baixar', 'e.db')
+    _sql(a / 'e.db', 'CREATE TABLE ep (id TEXT PRIMARY KEY, s)', "INSERT INTO ep VALUES ('E1','A')"); _sh(a, 'gravar', 'e.db')
+    _sh(a, 'baixar', 'e.db'); _sh(b, 'baixar', 'e.db')
+    _sql(b / 'e.db', "UPDATE ep SET s='B'"); _sh(b, 'gravar', 'e.db')
+    _sql(a / 'e.db', "UPDATE ep SET s='C'")
     r = _sh(a, 'gravar', 'e.db', check=False)
     assert r.returncode == 1 and 'mudou desde a leitura' in r.stderr
+    assert _linhas(a / 'e.db', 'SELECT s FROM ep') == [('C',)]          # o banco local fica intacto
+
+
+def test_juncao_por_chave_por_sequencia_e_apagados(tmp_path):
+    import sys
+    sys.path.insert(0, str(SCRIPT.parent))
+    from fundir_estado import fundir
+    lido, meu, dele = (str(tmp_path / x) for x in ('l.db', 'm.db', 'd.db'))
+    _sql(lido, 'CREATE TABLE ep (id TEXT PRIMARY KEY, s)', "INSERT INTO ep VALUES ('E1','A'),('E2','A'),('E3','A')",
+         'CREATE TABLE ev (id INTEGER PRIMARY KEY AUTOINCREMENT, m)', "INSERT INTO ev (m) VALUES ('um')")
+    shutil.copy(lido, meu); shutil.copy(lido, dele)
+    _sql(meu, "UPDATE ep SET s='B' WHERE id='E1'", "DELETE FROM ep WHERE id='E3'", "INSERT INTO ev (m) VALUES ('meu')",
+         'CREATE TABLE nova (k TEXT PRIMARY KEY)', "INSERT INTO nova VALUES ('n')")
+    _sql(dele, "UPDATE ep SET s='X' WHERE id='E2'", "INSERT INTO ev (m) VALUES ('dele')")
+    fundir(lido, meu, dele)
+    assert _linhas(dele, 'SELECT * FROM ep ORDER BY id') == [('E1', 'B'), ('E2', 'X')]
+    assert _linhas(dele, 'SELECT id, m FROM ev ORDER BY id') == [(1, 'um'), (2, 'dele'), (3, 'meu')]
+    assert _linhas(dele, 'SELECT * FROM nova') == [('n',)]
 
 
 def test_releitura_permite_gravar(repos):
