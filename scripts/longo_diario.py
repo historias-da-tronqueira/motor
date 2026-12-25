@@ -190,7 +190,11 @@ def _da_para_retomar(con, ep: str, motivo: str) -> bool:
         if raiz not in sys.path:
             sys.path.insert(0, raiz)
         from tronqueira.roteiro import reaproveitar_roteiro
-        return bool(reaproveitar_roteiro(con, ep, 7, gravar=False).get('ok'))
+        antes, con.row_factory = con.row_factory, sqlite3.Row   # o roteiro lê as linhas pelo nome da coluna
+        try:
+            return bool(reaproveitar_roteiro(con, ep, 7, gravar=False).get('ok'))
+        finally:
+            con.row_factory = antes
     except Exception as e:   # noqa: BLE001
         print(f'{ep}: não deu para reavaliar o roteiro ({type(e).__name__}: {e})')
         return False
