@@ -15,7 +15,7 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(RAIZ / 'scripts'))
-from tronqueira import youtube  # noqa: E402
+from tronqueira import pausa, youtube  # noqa: E402
 from maratona import montar  # noqa: E402
 from publicar_longo import ja_no_canal  # noqa: E402
 
@@ -52,4 +52,5 @@ def publicar(ma: str, quando: str, registro: Path = REGISTRO, yt=youtube, montar
 
 
 if __name__ == '__main__':
+    pausa.parar_se_pausado('publicar_maratona')
     publicar(sys.argv[1], sys.argv[2])

@@ -21,6 +21,7 @@ from . import continuidade, direcao_arte, experimentos, modelos
 from .db import agora
 from .estados import mudar_estado
 from .livro_caixa import operacao
+from . import series
 from .execucao import avaliar_execucao, carregar_catalogo, pessoas_reais, protege_menor, MOVIMENTOS
 from .portao_fontes import (AULA, _norm, atribuir, autores_da_pauta, avaliar, carregar_claims, descricao_fontes,
                             limpar_proposicao)
@@ -125,7 +126,8 @@ def montar_dossie(con, pauta_id: str) -> dict:
             'premissa': _premissa_revista(pauta_id) or (veredito['premise'] if veredito else _premissa_do_banco(pauta_id)),
             'cautelas_da_pesquisa': veredito['cautions'] if veredito else None,
             'afirmacoes_usaveis': usaveis, 'nao_afirmar': [p['proposicao'] for p in proibidas],
-            'notas_para_quem_escreve': notas}
+            'notas_para_quem_escreve': notas,
+            **({'serie': serie} if (serie := series.da_pauta(pauta_id)) else {})}
 
 
 def _premissa_revista(pauta_id):
@@ -193,6 +195,7 @@ def pedido_ato(dossie, escaleta, ato, minutos, fim_anterior=None, erros=None, ve
     if ato == ATOS:
         lembretes.append(f'O último bloco termina exatamente com "{FECHAMENTO_FIXO}", e antes dessa frase '
                          f'tem no máximo 32 palavras.')
+    lembretes += series.lembretes(dossie.get('serie'), ato, ATOS)
     if REAPROVEITAR_IMAGEM:
         lembretes.append('Em cerca de metade dos blocos (nunca nos blocos 1 e 2, nunca dois seguidos), continue na mesma '
                          'imagem do bloco anterior: marque "tela": {"continua": true, "movimento": ...} e não descreva '
@@ -499,7 +502,8 @@ def gerar_roteiro(con, episode_id: str, modelo: str = 'claude-sonnet-5-5', minut
         rot = {'episode_id': episode_id, 'pauta_id': dossie['pauta_id'], 'categoria': dossie['categoria'],
                'titulo_de_trabalho': escaleta.get('titulo_de_trabalho'), 'escaleta': escaleta, 'blocos': blocos,
                'direcao_de_arte': direcao,
-               'minutos': minutos, 'estrutura': estrutura, 'abertura': abertura}
+               'minutos': minutos, 'estrutura': estrutura, 'abertura': abertura,
+               **({'serie': dossie['serie']} if dossie.get('serie') else {})}
         def _portoes():
             p = avaliar(rot, claims, autores)
             return p, (checar_estrutura(blocos, minutos) + p['erros']

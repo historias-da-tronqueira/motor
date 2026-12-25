@@ -114,7 +114,12 @@ def pedido(rot, prev, claims=None) -> str:
                     'gancho': (p['rot'].get('escaleta') or {}).get('gancho_frio'),
                     'climax': (p['rot'].get('escaleta') or {}).get('climax'),
                     'desfecho': (p['rot'].get('escaleta') or {}).get('desfecho')} for p in prev]
-    return json.dumps({'tarefa': 'revisao', 'criterios': CRITERIOS, 'formato_da_resposta': FORMATO,
+    serie = rot.get('serie')
+    nota_serie = ({'serie': f"História {serie['parte']} de {serie['total']} da série \"{serie['nome']}\". O personagem "
+                            f"{serie['personagem_fixo']['nome']} volta de propósito e isso não é repetir trama."
+                            + (' A trama do episódio tem de se resolver; só o fio da série, em uma frase no último bloco, fica '
+                               'aberto, e isso não desconta do desfecho.' if serie.get('deixa_aberto') else '')} if serie else {})
+    return json.dumps({'tarefa': 'revisao', **nota_serie, 'criterios': CRITERIOS, 'formato_da_resposta': FORMATO,
                        'roteiro': {'titulo': rot.get('titulo_de_trabalho'), 'categoria': rot.get('categoria'),
                                    'blocos': [{'bloco': b['ordem'], 'ato': b.get('ato'), 'funcao': b.get('funcao'),
                                                'narracao': b.get('narracao'), 'imagem': (b.get('tela') or {}).get('imagem'),
@@ -212,7 +217,7 @@ def revisar(con, ep: str, minutos: int = 8, chamar=modelos.chamar, chamar_reviso
         # o pedido entra no id da operação: o mesmo pedido reaproveita o parecer já pago (retomada após queda), mas um
         # pedido diferente (regra corrigida, episódios de comparação diferentes) é uma revisão nova
         texto = pedido(rot, prev, claims)
-        marca = hashlib.sha256(texto.encode()).hexdigest()[:8]
+        marca = hashlib.sha256((REVISOR + SISTEMA + texto).encode()).hexdigest()[:8]   # S04-10: mudou o modelo ou a regra, parecer novo
         parecer = _chamar(con, f'{ep}:revisao:v{versao}:{marca}', REVISOR, SISTEMA, texto, 3000, chamar_revisor) or {}
         sem = max([semelhanca(rot['blocos'], p['rot']['blocos']) for p in prev] or [0.0])
         j = julgar(parecer, sem, rot.get('categoria') in FICCAO)

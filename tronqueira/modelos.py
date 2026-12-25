@@ -198,7 +198,9 @@ def raciocinio(modelo: str) -> dict:
     return {'thinkingBudget': 0} if modelo.startswith('gemini-2.5') else {'thinkingLevel': 'minimal'}
 
 
-def chamar(modelo: str, sistema: str, usuario: str, max_saida: int, temperatura: float = 0.9, imagem: bytes = None):
+def chamar(modelo: str, sistema: str, usuario: str, max_saida: int, temperatura: float = 0.9, imagem=None):
+    """imagem: bytes de um PNG ou lista de (mime, bytes), na ordem em que o pedido as cita."""
+    imagens = [('image/png', imagem)] if isinstance(imagem, (bytes, bytearray)) else (imagem or [])
     forn = fornecedor(modelo)
     chave = os.environ.get(CHAVE[forn])
     if not chave:
@@ -207,7 +209,7 @@ def chamar(modelo: str, sistema: str, usuario: str, max_saida: int, temperatura:
         dados = _post(f'https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent',
                       {'systemInstruction': {'parts': [{'text': sistema}]},
                        'contents': [{'role': 'user', 'parts': [{'text': usuario}] + (
-                           [{'inlineData': {'mimeType': 'image/png', 'data': base64.b64encode(imagem).decode()}}] if imagem else [])}],
+                           [{'inlineData': {'mimeType': m, 'data': base64.b64encode(d).decode()}} for m, d in imagens])}],
                        'generationConfig': {'responseMimeType': 'application/json', 'temperature': temperatura,
                                             'maxOutputTokens': max_saida, 'thinkingConfig': raciocinio(modelo)}},
                       {'Content-Type': 'application/json', 'x-goog-api-key': chave})

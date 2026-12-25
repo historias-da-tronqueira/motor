@@ -18,7 +18,7 @@ from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ))
-from tronqueira import shorts, youtube  # noqa: E402
+from tronqueira import pausa, shorts, youtube  # noqa: E402
 
 
 def baixar(ep, nome, pasta):
@@ -227,6 +227,8 @@ def main():
     a.add_argument('--etiquetar', action='store_true')
     a.add_argument('--banco', help='estado (só leitura): IDs conhecidos completam a lista de envios do canal')
     args = a.parse_args()
+    if not args.simular:
+        pausa.parar_se_pausado('publicar_shorts')
     agora = datetime.now(timezone.utc)
     tk = youtube.token_do_canal()
     vids = completar_envios(tk, envios_do_canal(tk), ids_conhecidos(args.banco))

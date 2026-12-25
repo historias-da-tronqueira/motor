@@ -19,7 +19,7 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(RAIZ / 'scripts'))
-from tronqueira import metricas, youtube  # noqa: E402
+from tronqueira import metricas, pausa, youtube  # noqa: E402
 from completar_envio import baixar  # noqa: E402
 
 
@@ -61,6 +61,7 @@ def so_facebook(ep: str, quando: str, cal_path: Path, baixar_meta=None, agendar=
 
 
 def main():
+    pausa.parar_se_pausado('publicar_longo')
     ep, quando = sys.argv[1], sys.argv[2]
     if '--so-facebook' in sys.argv[3:]:
         sys.exit(0 if so_facebook(ep, quando, RAIZ / 'docs' / 'calendario_lancamento.json') else 1)
@@ -86,8 +87,6 @@ def main():
             arq = baixar(ep, 'video_1080p.mp4', tmp)
             vid = youtube.enviar_video(tk, arq, corpo)
             print('ENVIADO', ep, vid, quando)
-    if not existente:   # num reenvio não mexe: a miniatura pode estar na rotação do T1
-        subprocess.run([sys.executable, str(RAIZ / 'scripts' / 'completar_envio.py'), ep, vid, 'longo'], check=True)
     p = RAIZ / 'docs' / 'calendario_lancamento.json'
     cal = json.loads(p.read_text(encoding='utf-8'))
     dia = (metricas.datetime.fromisoformat(quando.replace('Z', '+00:00')) - metricas.timedelta(hours=3)).date().isoformat()
@@ -96,6 +95,22 @@ def main():
         item = {'episodio': ep}
         cal.append(item)
     item.update({'data': dia, 'youtube_video_id': vid, 'titulo': meta['titulo']})
+    # O ID fica gravado assim que o envio termina. Miniatura, legenda, rótulo e playlist vêm depois e, se falharem, o
+    # item fica com incompleto = true: a próxima execução completa sem subir o vídeo de novo (S10-08, S17-22).
+    # Num reenvio de item completo não mexe: a miniatura pode estar na rotação do T1.
+    if not existente or item.get('incompleto'):
+        r = subprocess.run([sys.executable, str(RAIZ / 'scripts' / 'completar_envio.py'), ep, vid, 'longo'])
+        if r.returncode:
+            item['incompleto'] = True
+            print(f'AVISO: {ep} subiu ({vid}), mas miniatura, legenda ou rótulo falhou; a próxima execução completa')
+        else:
+            item.pop('incompleto', None)
+    diferencas = youtube.conferir_agendamento(tk, vid, quando)
+    if diferencas:
+        print(f'AVISO: {ep} ({vid}) não ficou como pedido: ' + '; '.join(diferencas))
+        item['conferir'] = diferencas
+    else:
+        item.pop('conferir', None)
     if not item.get('facebook_video_id'):
         fb = facebook_agendado(ep, meta, quando)
         if fb:
@@ -103,6 +118,8 @@ def main():
     cal.sort(key=lambda c: c.get('data') or '')
     p.write_text(json.dumps(cal, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
     print(json.dumps(item, ensure_ascii=False))
+    if item.get('incompleto') or item.get('conferir'):
+        print('::warning::longo no canal com pendência; ver o calendário')
 
 
 def facebook_agendado(ep: str, meta: dict, quando: str, envio=None, baixar_=None) -> str | None:

@@ -159,6 +159,13 @@ def fotografia(tk, get, video: dict, ate: date, cobertura_ate: date | None = Non
         d.update(alcance)
     except Exception as e:   # noqa: BLE001  (métrica de alcance pode não existir para o canal ainda)
         d['alcance_erro'] = str(e)[:200]
+    for extra in ('likes,comments,shares', 'engagedViews'):      # S11-12: separadas, para uma não derrubar a outra
+        try:
+            e = _linha(_relatorio(tk, get, inicio, fim, extra, f"video=={video['video_id']}"), vazio=None)
+            e.pop('sem_linhas', None)
+            d.update({k: v for k, v in e.items() if k in extra.split(',')})
+        except Exception as ex:   # noqa: BLE001
+            d.setdefault('extras_erro', str(ex)[:120])
     if not video['short']:
         try:
             pontos = curva_retencao(tk, get, video['video_id'], inicio, fim)
@@ -327,6 +334,13 @@ def relatorio_semanal(con, tk, hoje: date, get=youtube.get, gasto_centavos: int 
         n_insc = int(inscritos)
     except (TypeError, ValueError):
         n_insc = 0
+    try:
+        from . import custos, metas
+        from .livro_caixa import TETO_MES_CENTAVOS as _teto
+        L += ['', '## A montagem nova funcionou? (docs/EVOLUCAO_2026-12-22.md)', ''] + metas.resumo(con)
+        L += ['', '## Dinheiro', ''] + custos.resumo(con, hoje, _teto)
+    except Exception as e:   # noqa: BLE001  (o relatório não cai por causa de um resumo)
+        L += ['', f'Metas e custos: resumo indisponível ({str(e)[:120]})']
     L += ['', '## Portões de decisão (docs/CRITERIOS_P9.md)', ''] + portoes(con, tk, get, fim, n_insc)
     try:
         from pathlib import Path

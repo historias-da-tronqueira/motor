@@ -448,6 +448,9 @@ def main():
     a.add_argument('--registro')
     a.add_argument('--sem-stories', action='store_true', help='publica só os Reels, sem repetir nos stories')
     args = a.parse_args()
+    if not args.conferir:
+        from tronqueira import pausa
+        pausa.parar_se_pausado('publicar_reels')
     nomes = ('META_PAGE_TOKEN', 'META_PAGE_ID', 'META_IG_ID', 'META_APP_ID')
     cfg = {k: os.environ.get(k, '') for k in nomes}
     agora = datetime.fromisoformat(args.agora) if args.agora else datetime.now(timezone.utc)

@@ -71,9 +71,23 @@ def corpo_do_video(meta: dict, publicar_em: str | None) -> dict:
             'status': status}
 
 
-def enviar_video(tk: str, arquivo, corpo: dict, http=None) -> str:
-    """Envio retomável em pedaços de 8 MB. Devolve o id do vídeo."""
+def _recebido(http, sessao: str, tk: str, total: int):
+    """Pergunta à sessão o que o YouTube já recebeu: (id, None) se o vídeo entrou, (None, próximo byte) se falta parte."""
+    r = http.put(sessao, data=b'', timeout=60, headers={'Authorization': f'Bearer {tk}', 'Content-Range': f'bytes */{total}'})
+    if r.status_code in (200, 201):
+        return r.json()['id'], None
+    if r.status_code != 308:
+        r.raise_for_status()
+    faixa = r.headers.get('Range')
+    return None, int(faixa.split('-')[1]) + 1 if faixa else 0
+
+
+def enviar_video(tk: str, arquivo, corpo: dict, http=None, dormir=None) -> str:
+    """Envio retomável em pedaços de 8 MB. Devolve o id do vídeo. Se a rede cair ou vier 5xx, pergunta à mesma sessão o
+    que já chegou e continua dali; nunca abre outra sessão, que criaria um vídeo repetido (S10-07, S17-21)."""
+    import time
     import requests
+    dormir = dormir or time.sleep
     http = http or requests
     from pathlib import Path
     arquivo = Path(arquivo)
@@ -84,14 +98,35 @@ def enviar_video(tk: str, arquivo, corpo: dict, http=None) -> str:
                   data=json.dumps(corpo), timeout=60)
     r.raise_for_status()
     sessao = r.headers['Location']
-    inicio = 0
+    inicio, quedas = 0, 0
     with arquivo.open('rb') as f:
         while True:
             f.seek(inicio)
             dados = f.read(PEDACO)
             fim = inicio + len(dados) - 1
-            r = http.put(sessao, data=dados, timeout=300,
-                         headers={'Authorization': f'Bearer {tk}', 'Content-Range': f'bytes {inicio}-{fim}/{total}'})
+            try:
+                r = http.put(sessao, data=dados, timeout=300,
+                             headers={'Authorization': f'Bearer {tk}', 'Content-Range': f'bytes {inicio}-{fim}/{total}'})
+                caiu = r.status_code >= 500
+            except (requests.ConnectionError, requests.Timeout):
+                caiu = True
+            while caiu:
+                quedas += 1
+                if quedas > 6:
+                    raise RuntimeError('envio interrompido 6 vezes; conferir no Studio antes de reenviar')
+                dormir(min(60, 5 * 2 ** (quedas - 1)))
+                try:
+                    pronto, proximo = _recebido(http, sessao, tk, total)
+                    caiu = False
+                except (requests.ConnectionError, requests.Timeout, requests.HTTPError) as e:
+                    if getattr(getattr(e, 'response', None), 'status_code', 500) < 500:
+                        raise
+                    continue
+                if pronto:
+                    return pronto
+                inicio, r = proximo, None
+            if r is None:
+                continue
             if r.status_code in (200, 201):
                 return r.json()['id']
             if r.status_code != 308:
@@ -142,6 +177,23 @@ def garantir_sintetico(tk: str, video_id: str, corpo: dict, http=None) -> bool:
                  data=json.dumps({'id': video_id, 'status': corpo['status']}))
     r.raise_for_status()
     return (r.json().get('status') or {}).get('containsSyntheticMedia') is True or ler().get('containsSyntheticMedia') is True
+
+
+def conferir_agendamento(tk: str, video_id: str, publicar_em: str | None, get_=None) -> list:
+    """Diferenças entre o que foi pedido e o que o YouTube guardou (S10-06). Lista vazia = tudo certo."""
+    from datetime import datetime, timezone
+    itens = (get_ or get)(f'{API}/videos', {'part': 'status', 'id': video_id}, tk).get('items') or []
+    if not itens:
+        return ['o vídeo não aparece no canal']
+    st, erros = itens[0].get('status') or {}, []
+    if st.get('uploadStatus') in ('rejected', 'failed', 'deleted'):
+        erros.append(f"envio {st['uploadStatus']}: {st.get('rejectionReason') or st.get('failureReason') or 'sem motivo'}")
+    if st.get('privacyStatus') == 'public':
+        return erros
+    hora = lambda x: datetime.fromisoformat(x.replace('Z', '+00:00')) if x else None   # noqa: E731
+    if publicar_em and hora(publicar_em) > datetime.now(timezone.utc) and hora(st.get('publishAt')) != hora(publicar_em):
+        erros.append(f"estreia pedida para {publicar_em}, gravada como {st.get('publishAt') or 'sem data'}")
+    return erros
 
 
 def publicar_episodio(pasta, publicar_em: str | None = None, tk: str | None = None, http=None) -> dict:

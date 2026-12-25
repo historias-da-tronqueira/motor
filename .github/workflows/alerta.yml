@@ -6,7 +6,8 @@ on:
   workflow_run:
     workflows: [Testes, "Publicar Shorts (YouTube)", "Publicar nas redes (Facebook e Instagram)",
                 "Verificação das contas do canal", "Métricas do canal", "Produzir episódio", "Radar de demanda",
-                "Datar publicação", "Importar métricas das redes", "Comentários do canal (YouTube)", "Publicar longo (YouTube)", "Cortes extras em lote"]
+                "Datar publicação", "Importar métricas das redes", "Comentários do canal (YouTube)", "Publicar longo (YouTube)", "Cortes extras em lote",
+                "Publicar Reels (Instagram e Facebook)", "Longo diário (produzir e publicar sozinho)"]
     types: [completed]
 permissions:
   issues: write
