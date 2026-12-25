@@ -127,9 +127,9 @@ def test_texto_longo_nas_tres_thumbnails_e_encurtado_numa_chamada_curta():
 
 
 def test_encurtar_que_ainda_erra_continua_reprovando():
-    longa = {'texto': ['ELE NÃO SABIA', 'O QUE PEDIU'], 'cena': 'rua', 'familia': 'x'}
+    longa = {'texto': ['ELE NÃO SABIA MESMO O QUE PEDIU'], 'cena': 'rua', 'familia': 'x'}
     emb = {'titulo': 'A passageira', 'thumbnails': [longa, longa, longa], 'capitulos': [1, 2, 3], 'tags': ['a']}
-    orig = _com_respostas(emb, emb, {'textos': {'1': ['AINDA COM CINCO', 'PALAVRAS AQUI']}})
+    orig = _com_respostas(emb, emb, {'textos': {'1': ['AINDA COM CINCO PALAVRAS AQUI']}})
     try:
         r = embalagem.pedir(None, 'EP-X', {'blocos': [{'narracao': 'n'}]}, {})
     finally:
@@ -156,3 +156,34 @@ def test_conserta_capitulo_que_falta_e_troca_titulo_reprovado():
     assert novo['capitulos'] == ['A estrada', 'Parte 2', 'Parte 3']
     assert novo['titulo'] == 'O chapéu que separou dois amigos'
     assert erros == ['thumbnail 1: cena proibida ("sangue")']
+
+
+def test_embalagem_reprovada_nao_relê_a_mesma_resposta_e_troca_o_titulo():
+    """EP-0020: duas linhas compridas e um título que promete demais (25/12/2026)."""
+    import sqlite3
+    con = sqlite3.connect(':memory:')
+    con.execute('CREATE TABLE episode_events (episode_id, to_state, reason)')
+    assert embalagem._rodada(con, 'EP-0020') == ''
+    con.execute("INSERT INTO episode_events VALUES ('EP-0020','FALHA','embalagem (texto): x')")
+    assert embalagem._rodada(con, 'EP-0020') == 'r1:'
+    assert embalagem.aparar_texto(['Siga o cego', 'ou se perca']) == ['Siga o cego']
+    assert embalagem.aparar_texto(['uma frase longa demais aqui']) == ['uma frase longa demais aqui']
+
+    ruim = {'texto': ['Siga o cego', 'ou se perca'], 'cena': 'rua', 'familia': 'x'}
+    emb = {'titulo': 'O preço do caminho', 'titulos_alternativos': ['O cego que guiou a serra'],
+           'thumbnails': [ruim] * 3, 'capitulos': [1, 2, 3], 'tags': ['a']}
+    ids, promessa = [], {'problemas': [{'campo': 'titulo', 'o_que': 'o preço'}]}
+
+    def responde(c, op_id, *a, **k):
+        ids.append(op_id)
+        if ':promessa:' in op_id:
+            return {'problemas': []} if 'alt1' in op_id else promessa
+        return None if 'encurtar' in op_id else emb
+    orig, embalagem._chamar = embalagem._chamar, responde
+    try:
+        r = embalagem.pedir(con, 'EP-0020', {'blocos': [{'narracao': 'n'}]}, {})
+    finally:
+        embalagem._chamar = orig
+    assert r['ok'] and r['embalagem']['titulo'] == 'O cego que guiou a serra'
+    assert [t['texto'] for t in r['embalagem']['thumbnails']] == [['Siga o cego']] * 3
+    assert ids[0] == 'EP-0020:embalagem:r1:t1' and len(ids) == len(set(ids))

@@ -9,6 +9,8 @@ set -euo pipefail
 acao="$1"
 ramo="${ESTADO_BRANCH:-estado}"
 banco="$(realpath -m "$2")"
+aqui="$(realpath "$0")"
+tentativa="${ESTADO_TENTATIVA:-1}"
 # ESTADO_GIT: clone do repositório dos dados quando o motor roda em outro repositório (o público). Vazio: o próprio.
 raiz="${ESTADO_GIT:-$(git rev-parse --show-toplevel)}"
 cd "$raiz"
@@ -23,6 +25,7 @@ case "$acao" in
       git show FETCH_HEAD:tronqueira.db > "$banco"
       python3 -c "import sqlite3,sys; r=sqlite3.connect(sys.argv[1]).execute('PRAGMA integrity_check').fetchone()[0]; sys.exit(r!='ok')" "$banco" \
         || { echo "estado: banco baixado não passou no integrity_check; parando" >&2; exit 1; }
+      cp "$banco" "$banco.lido"                    # cópia intocada: sem ela não dá para saber o que esta execução mudou
       git rev-parse FETCH_HEAD > "$banco.base"     # o que foi lido, para o gravar conferir (auditoria S17-08)
       echo "estado: banco baixado ($(stat -c %s "$banco") bytes)"
     else
@@ -47,8 +50,18 @@ case "$acao" in
       if [ "$(git rev-parse FETCH_HEAD^{tree})" = "$arvore" ]; then echo "estado: sem mudança"; exit 0; fi
       atual="$(git rev-parse FETCH_HEAD)"
       # Comparar e trocar (auditoria S17-08): se outro escritor gravou depois da nossa leitura, gravar por cima
-      # apagaria o que ele registrou. Para, com o banco local preservado no runner e no artifact.
+      # apagaria o que ele registrou. Junta as mudanças desta execução às dele (fundir_estado.py) e tenta de novo; se
+      # os dois mexeram na mesma linha, para, com o banco local preservado no runner e no artifact.
       if [ "$base" != "$atual" ]; then
+        if [ -f "$banco.lido" ] && [ "$tentativa" -le 3 ]; then
+          git show FETCH_HEAD:tronqueira.db > "$banco.remoto"
+          cp "$banco.remoto" "$banco.novo_lido"
+          if python3 "$(dirname "$aqui")/fundir_estado.py" "$banco.lido" "$banco" "$banco.remoto"; then
+            mv "$banco.novo_lido" "$banco.lido"; echo "$atual" > "$banco.base"; rm -f "$banco.remoto"
+            ESTADO_TENTATIVA=$((tentativa + 1)) exec bash "$aqui" gravar "$banco"
+          fi
+          rm -f "$banco.remoto" "$banco.novo_lido"
+        fi
         echo "estado: a branch mudou desde a leitura (lido ${base:-nada}, agora $atual); não gravo por cima" >&2
         exit 1
       fi
@@ -59,7 +72,10 @@ case "$acao" in
     commit="$(GIT_AUTHOR_NAME=tronqueira-bot GIT_AUTHOR_EMAIL=tronqueira-bot@users.noreply.github.com \
               GIT_COMMITTER_NAME=tronqueira-bot GIT_COMMITTER_EMAIL=tronqueira-bot@users.noreply.github.com \
               git commit-tree "$arvore" "${pai[@]}" -m "estado: ${GITHUB_WORKFLOW:-local} ${GITHUB_RUN_ID:-}")"
-    git push -q origin "$commit:refs/heads/$ramo"
+    if ! git push -q origin "$commit:refs/heads/$ramo"; then       # outro gravou entre a conferência e o push
+      [ "$tentativa" -le 3 ] || exit 1
+      sleep 3; ESTADO_TENTATIVA=$((tentativa + 1)) exec bash "$aqui" gravar "$banco"
+    fi
     echo "estado: banco gravado ($commit)"
     ;;
   *)
