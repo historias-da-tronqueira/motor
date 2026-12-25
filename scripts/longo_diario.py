@@ -33,6 +33,8 @@ import sys
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))     # rodado como script, só scripts/ está no caminho
+
 BRT = timezone(timedelta(hours=-3))
 HORA_ESTREIA = time(19, 0)
 LIMITE_PUBLICAR_HOJE = time(17, 30)      # o envio leva uns 10 min e o YouTube exige horário futuro
@@ -192,9 +194,6 @@ def _da_para_retomar(con, ep: str, motivo: str) -> bool:
     if not motivo.startswith('roteiro reprovado'):
         return False
     try:
-        raiz = str(Path(__file__).resolve().parents[1])
-        if raiz not in sys.path:
-            sys.path.insert(0, raiz)
         from tronqueira.roteiro import reaproveitar_roteiro
         antes, con.row_factory = con.row_factory, sqlite3.Row   # o roteiro lê as linhas pelo nome da coluna
         try:
