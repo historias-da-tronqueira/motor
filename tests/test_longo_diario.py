@@ -289,3 +289,26 @@ def test_retoma_embalagem_e_roteiro_que_as_regras_de_hoje_aprovam(monkeypatch):
     assert ld.para_retomar(_banco_retomada([ep], rot), agora) == 'EP-0035'
     monkeypatch.setattr(roteiro, 'reaproveitar_roteiro', lambda *a, **k: {'ok': False})
     assert ld.para_retomar(_banco_retomada([ep], rot), agora) is None
+
+
+def test_roda_como_o_github_roda(tmp_path):
+    """Processo separado, fora da raiz e sem PYTHONPATH: em 25/12/2026 um import de tronqueira passou nos testes e
+    derrubou a rodada automática, porque a suíte já tinha posto a raiz no caminho."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+    raiz = Path(__file__).resolve().parents[1]
+    con = _banco_retomada([('EP-0001', 'VALIDADO', 'X01', '2026-12-20 10:00:00')], [])
+    banco = tmp_path / 'e.db'
+    con.commit()          # com transação aberta, o backup espera para sempre
+    with sqlite3.connect(banco) as destino:
+        con.backup(destino)
+    (tmp_path / 'cal.json').write_text('[]')
+    (tmp_path / 'fila.json').write_text('{"ordem": []}')
+    env = {k: v for k, v in os.environ.items() if k != 'PYTHONPATH'}
+    r = subprocess.run([sys.executable, str(raiz / 'scripts' / 'longo_diario.py'), '--banco', str(banco), '--calendario',
+                        str(tmp_path / 'cal.json'), '--fila', str(tmp_path / 'fila.json'), '--ocupada', '--agora',
+                        '2026-12-25T11:00:00+00:00'], cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert '"publicar"' in r.stdout
