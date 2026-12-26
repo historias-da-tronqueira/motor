@@ -312,3 +312,23 @@ def test_roda_como_o_github_roda(tmp_path):
                         '2026-12-25T11:00:00+00:00'], cwd=tmp_path, env=env, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     assert '"publicar"' in r.stdout
+
+
+def test_sem_credito_no_fornecedor_nao_abre_pauta_nova_e_volta_sozinho():
+    """26/12/2026: com o Gemini zerado, o robô pagaria roteiros novos na Anthropic para parar no mesmo lugar."""
+    saldo = 'SaldoFornecedorEsgotado: HTTP 402: crédito pré-pago esgotado'
+
+    def banco(*depois):
+        con = _banco_retomada([('EP-0038', 'FALHA', 'H03', '2026-12-24 20:02:06'), ('EP-0022', 'VALIDADO', 'F10', '2026-12-10')])
+        con.execute('ALTER TABLE episode_events ADD COLUMN at TEXT')
+        con.executemany('INSERT INTO episode_events (episode_id, to_state, reason, at) VALUES (?,?,?,?)',
+                        [('EP-0038', 'FALHA', saldo, '2026-12-26T15:00:00+00:00')] * 4 + list(depois))
+        return con
+    cal = CAL + [{'episodio': 'EP-0022', 'data': '2026-12-12'}]
+    logo = datetime(2026, 12, 26, 20, 13, tzinfo=timezone.utc)
+    acoes = {a['acao'] for a in ld.decidir(banco(), cal, FILA, logo, False)['acoes']}
+    assert 'sem_saldo' in acoes and not {'produzir', 'retomar', 'cortes_extras'} & acoes
+    amanha = datetime(2026, 12, 27, 14, 13, tzinfo=timezone.utc)      # depois de 12 h testa; quatro quedas não travam o episódio
+    assert {'acao': 'retomar', 'episodio': 'EP-0038'} in ld.decidir(banco(), cal, FILA, amanha, False)['acoes']
+    andou = banco(('EP-0040', 'RENDER', 'mídia completa', '2026-12-26T16:00:00+00:00'))
+    assert not ld.sem_saldo(andou, logo)
