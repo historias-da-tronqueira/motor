@@ -362,6 +362,42 @@ def test_revisao_trava_a_pauta_depois_de_duas_reescritas(con):
     assert not r['ok'] and estado(con, ep) == 'BLOQUEADO' and len(r['historico']) == 3
 
 
+MITO = 'A moça deixou a porteira aberta naquela noite e a vela ficou acesa até o galo cantar.'
+
+
+def _contestada(con, cid='CLM-E43-002'):
+    con.execute("UPDATE claims SET status = 'disputed', sensitivity = NULL WHERE claim_id = ?", (cid,))
+    con.commit()
+
+
+def test_revisor_sabe_que_a_frase_de_versao_e_obrigatoria(con):
+    """EP-0038, 26/12/2026: o portão exige a frase e o revisor descontava ritmo por ela."""
+    from tronqueira.revisao import SISTEMA, revisar
+    ep = episodio(con, 'E43')
+    _contestada(con)
+    assert gerar_roteiro(con, ep, minutos=2, chamar=bom(ato_2=[ato2('Há quem conte assim: ' + MITO)]))['ok']
+    rev = RevisorFalso({'notas': NOTAS, 'problemas': [], 'fatos': [], 'repete_trama_de': None, 'resumo': 'ok'})
+    assert revisar(con, ep, minutos=2, chamar=bom(), chamar_revisor=rev)['ok']
+    marcados = [b['bloco'] for b in rev.pedidos[0]['roteiro']['blocos'] if b.get('contar_como_versao')]
+    assert marcados == [3] and 'contar_como_versao' in SISTEMA
+
+
+def test_reescrita_que_perde_a_frase_de_versao_e_consertada_sem_pagar_outra(con):
+    from tronqueira.revisao import revisar
+    ep = episodio(con, 'E43')
+    _contestada(con)
+    assert gerar_roteiro(con, ep, minutos=2, chamar=bom(ato_2=[ato2('Há quem conte assim: ' + MITO)]))['ok']
+    ruim = {'notas': {**NOTAS, 'ritmo': 2}, 'fatos': [], 'repete_trama_de': None, 'resumo': 'x',
+            'problemas': [{'bloco': 4, 'criterio': 'ritmo', 'o_que': 'esfria', 'como_corrigir': 'corte'}]}
+    rev = RevisorFalso(ruim, {'notas': NOTAS, 'problemas': [], 'fatos': [], 'repete_trama_de': None, 'resumo': 'ok'})
+    modelo = bom(ato_2=[ato2(MITO)])                   # a reescrita volta sem a frase de versão
+    r = revisar(con, ep, minutos=2, chamar=modelo, chamar_revisor=rev)
+    assert r['ok'] and r['versao'] == 2 and estado(con, ep) == 'REVISADO'
+    assert len(modelo.de('ato 2')) == 1                # nenhuma correção de portão paga
+    corpo = json.loads(con.execute('SELECT body_json FROM script_versions WHERE episode_id=? AND version=2', (ep,)).fetchone()[0])
+    assert corpo['blocos'][2]['narracao'].startswith('Há quem conte assim: ')
+
+
 def test_semelhanca_de_texto_ignora_abertura_e_fechamento():
     from tronqueira.revisao import semelhanca
     a = [{'narracao': ABERTURA_FIXA + ' o rei chamou o raio e o raio queimou a casa ' + FECHAMENTO_FIXO}]
