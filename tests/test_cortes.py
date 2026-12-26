@@ -175,3 +175,21 @@ def test_corte_curto_usa_a_janela_do_teste_e_o_normal_nao_muda():
     sem = lambda k: [e for e in cortes.checar([k], ROT, TL) if 'cortes (são' not in e]   # noqa: E731
     assert any('42 s' in e for e in sem(c)) and not sem({**c, 'curto': True})
     assert cortes.ajustar({**c, 'bloco_final': 7, 'curto': True}, ROT, TL)['bloco_final'] == 5
+
+
+def test_palavras_no_mesmo_instante_nao_empilham_a_legenda():
+    ps = [('às', 1.0, 1.0), ('cegas,', 1.0, 1.5), ('sem', 1.5, 1.8)]
+    falas = [l.split(',')[1:3] for l in cortes.legenda_ass(ps, [], 10.0).splitlines() if ',Fala,,' in l]
+    assert len(falas) == 2 and all(a[1] <= b[0] for a, b in zip(falas, falas[1:]))
+
+
+def test_refazer_so_corte_da_sessao_e_sem_contar_como_sobreposicao():
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+    import cortes_extras_sessao as x
+    ex = [{'blocos': [2, 3]}, {'blocos': [4, 5], 'escolhido_por': 'claude-sessao'}]
+    e = {'bloco_inicial': 4, 'bloco_final': 5, 'capa': ['Só', 'isso'], 'titulo': 't', 'curto': True}
+    assert not x.validar_escolhas([e], ex, ROT, TL)[0]
+    assert len(x.validar_escolhas([{**e, 'refaz': 2}], ex, ROT, TL)[0]) == 1
+    assert 'não dá para refazer' in x.validar_escolhas([{**e, 'refaz': 1}], ex, ROT, TL)[1][0]['erros'][0]
