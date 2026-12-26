@@ -27,6 +27,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -131,6 +132,20 @@ def vaga_atual(agora: datetime):
             if quando(v) <= agora <= quando(v) + JANELA:
                 return v['dia'], h
     return None
+
+
+ESPERA_MAX = timedelta(minutes=20)
+
+
+def falta_para_a_vaga(agora: datetime) -> float:
+    """Segundos até a próxima vaga do dia, se ela abre em até 20 min; senão, zero. O GitHub dispara quando quer: em
+    26/12 a execução começou às 18h04, três minutos antes da vaga, e terminou sem publicar."""
+    local = agora.astimezone(BRT)
+    for h in VAGAS:
+        q = quando({'dia': local.strftime('%Y-%m-%d'), 'hora': h})
+        if timedelta(0) < q - agora <= ESPERA_MAX:
+            return (q - agora).total_seconds()
+    return 0.0
 
 
 def escolher_reposicao(con, candidatos: list, agora: datetime, publicados: dict, no_registro: set, feitos: list) -> list:
@@ -502,9 +517,17 @@ def main():
     if envio is meta and os.environ.get('WINDSOR_API_KEY'):
         from tronqueira import windsor
         reserva = windsor.Envio()          # só entra se a Meta recusar um post
-    feitos = publicar(con, agenda, agora, cfg, http, envio=envio, conferir=args.conferir, registro=args.registro,
-                      ler_conta=ler_conta, reserva=reserva, stories=not args.sem_stories,
-                      candidatos=agenda + sem_vaga)
+
+    def passada(quando_agora):
+        return publicar(con, agenda, quando_agora, cfg, http, envio=envio, conferir=args.conferir, registro=args.registro,
+                        ler_conta=ler_conta, reserva=reserva, stories=not args.sem_stories, candidatos=agenda + sem_vaga)
+    feitos = passada(agora)
+    # primeiro o que já venceu; só espera quando não havia nada, para não deixar vencer a vaga anterior
+    if not feitos and not args.conferir and not args.agora and (falta := falta_para_a_vaga(datetime.now(timezone.utc))):
+        print(f'nada vencido; a vaga abre em {falta / 60:.0f} min: espera e publica', flush=True)
+        time.sleep(falta + 5)
+        agora = datetime.now(timezone.utc)
+        feitos = passada(agora)
     for f in feitos:
         print(*f)
     if not feitos:

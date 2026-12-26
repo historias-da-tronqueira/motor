@@ -32,7 +32,7 @@ jobs:
     # (cobrança) e, quando a cota voltar, rodaria em dobro com o motor. Disparo manual segue valendo nos dois.
     if: (github.repository == 'historias-da-tronqueira/motor' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 50      # até 20 min de espera pela vaga, mais a publicação
     env:
       GH_TOKEN: ${{ secrets.DADOS_TOKEN || secrets.GITHUB_TOKEN }}
       META_PAGE_TOKEN: ${{ secrets.META_PAGE_TOKEN }}

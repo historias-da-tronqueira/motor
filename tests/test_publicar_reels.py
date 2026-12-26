@@ -516,3 +516,32 @@ def test_story_cortado_tem_link_proprio(tmp_path):
         raise subprocess.CalledProcessError(1, 'gh', stderr='sem permissão')
     with pytest.raises(RuntimeError, match='sem permissão'):
         pr.url_do_story(it, arq, rodar=falha)
+
+
+def test_execucao_que_chega_pouco_antes_espera_a_vaga():
+    """26/12/2026: começou às 18h04 de Brasília, a vaga era 18h07, e a noite ficou sem Reel."""
+    import publicar_reels as pr
+    from datetime import datetime, timezone
+    t = lambda h, m: datetime(2026, 12, 26, h, m, tzinfo=timezone.utc)
+    assert pr.falta_para_a_vaga(t(21, 4)) == 180
+    assert pr.falta_para_a_vaga(t(14, 50)) == 17 * 60
+    assert pr.falta_para_a_vaga(t(14, 30)) == 0      # longe demais: não segura a máquina
+    assert pr.falta_para_a_vaga(t(21, 7)) == 0       # já abriu: é publicação normal
+
+
+def test_main_espera_e_publica_na_mesma_execucao(monkeypatch, tmp_path):
+    import publicar_reels as pr
+    passadas, dormiu = [], []
+    for k in ('META_PAGE_TOKEN', 'META_PAGE_ID', 'META_IG_ID', 'META_APP_ID'):
+        monkeypatch.setenv(k, 'x')
+    monkeypatch.delenv('WINDSOR_API_KEY', raising=False)
+    monkeypatch.setattr(pr, 'conferir_contas', lambda *a: None)
+    monkeypatch.setattr(pr, 'carregar_agenda', lambda *a: [])
+    monkeypatch.setattr(pr.meta, '_http', lambda *a: None)
+    monkeypatch.setattr(pr, 'publicar', lambda *a, **k: passadas.append(1) or ([('EP', 'ig_reel_1', 'ok')] if len(passadas) > 1 else []))
+    monkeypatch.setattr(pr, 'falta_para_a_vaga', lambda agora: 180.0)
+    monkeypatch.setattr(pr.time, 'sleep', dormiu.append)
+    monkeypatch.setattr(pr.sys, 'argv', ['x', '--banco', str(tmp_path / 'b.db'), '--agenda', 'a.json'])
+    from tronqueira import pausa
+    monkeypatch.setattr(pausa, 'parar_se_pausado', lambda *a: None)
+    assert pr.main() == 0 and len(passadas) == 2 and dormiu == [185.0]
