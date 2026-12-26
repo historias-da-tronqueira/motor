@@ -11,6 +11,7 @@ livro-caixa reconhece a operação concluída e a guarda devolve o arquivo.
 import functools
 import hashlib
 import json
+import shutil
 from pathlib import Path
 
 from . import cortes, direcao_arte, elenco, embalagem, folha, midia, modelos, revisao_corte, montagem, portao_fontes, publicacao, render, revisao, visao
@@ -88,6 +89,19 @@ def _emprestar_imagens(blocos: list, imgs: dict, faltando: list, pasta_img: Path
     return feitos
 
 
+def _guardar_lote(imagens: dict, pasta: Path, guarda):
+    """Vão para lote/, e não para imagens/, porque o que está em imagens/ conta como conferido e não passa mais pela
+    visão. A retomada tira daqui e confere."""
+    (pasta / 'lote').mkdir(exist_ok=True)
+    nomes = []
+    for p in imagens.values():
+        if p.exists():
+            shutil.copy(p, pasta / 'lote' / p.name)
+            nomes.append(f'lote/{p.name}')
+    if nomes:
+        guarda.guardar(pasta, nomes)
+
+
 def _imagens_em_lote(con, ep, com_imagem, tradicao, pasta_img, guarda, pasta, conferir, extra, retratos=None) -> list:
     """As cenas que ainda não têm imagem vão num lote só, pela metade do preço (mesmo modelo, mesmo pedido). Cada
     imagem entregue passa pela mesma conferência por visão do avulso; a reprovada é apagada e o avulso refaz.
@@ -107,7 +121,11 @@ def _imagens_em_lote(con, ep, com_imagem, tradicao, pasta_img, guarda, pasta, co
         arq = r['imagens'].get(b['ordem'])
         if not arq or not conferir:
             continue
-        parecer = conferir(con, f"{ep}:visao:b{b['ordem']:02d}:r0", arq, b)
+        try:
+            parecer = conferir(con, f"{ep}:visao:b{b['ordem']:02d}:r0", arq, b)
+        except Exception:                  # saldo, teto ou rede: o lote já foi pago, então guarda tudo antes de parar
+            _guardar_lote(r['imagens'], pasta, guarda)
+            raise
         if not parecer.get('ok'):
             arq.unlink(missing_ok=True)
             falhas.append({'bloco': b['ordem'], 'tentativa': 0,

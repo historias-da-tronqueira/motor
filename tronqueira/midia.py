@@ -8,6 +8,8 @@ import base64
 import json
 import math
 import os
+import re
+import shutil
 import subprocess
 import time
 import urllib.error
@@ -323,9 +325,7 @@ def gerar_imagens_lote(con, episode_id, blocos, tradicao, pasta: Path, espera_ma
     estimativa = _brl(len(pedidos) * IMG_USD_LOTE) + 1
     with operacao(con, f'{episode_id}:imagens:lote', IMG_MODELO, estimativa, retomavel=True) as op:
         if op.resultado_existente:      # lote já pago e coletado: nunca criar outro (as faltas vão pelo avulso)
-            saida = {b['ordem']: pasta / f"b{b['ordem']:02d}.png" for b in blocos
-                     if (pasta / f"b{b['ordem']:02d}.png").exists()}
-            return {'imagens': saida, 'falhas': [], 'lote': op.resultado_existente}
+            return _resgatar_lote(con, episode_id, op.resultado_existente, blocos, pasta, get)
         lote_existente = lote_existente or op.retomada
         if lote_existente:              # retoma um lote criado numa execução anterior
             job = get(lote_existente)
@@ -359,7 +359,32 @@ def gerar_imagens_lote(con, episode_id, blocos, tradicao, pasta: Path, espera_ma
         return {'imagens': saida, 'falhas': falhas, 'lote': nome}
 
 
-def extrair_imagens(job, blocos, pasta: Path):
+def _resgatar_lote(con, episode_id, nome, blocos, pasta: Path, get=_get) -> dict:
+    """As imagens de um lote já pago: as da pasta, as guardadas em lote/ e, por último, as buscadas de novo no
+    fornecedor (a consulta é de graça). Sem isto a retomada comprava tudo outra vez pelo avulso, ao dobro do preço
+    (EP-0038, 26/12/2026: o saldo acabou na conferência, logo depois do lote pago).
+    Do fornecedor só vêm as cenas que nunca foram conferidas: a que já tem parecer e não está na pasta foi reprovada
+    ou apagada por uma pessoa, e não pode voltar."""
+    pasta.mkdir(parents=True, exist_ok=True)
+    for b in blocos:
+        arq = f"b{b['ordem']:02d}.png"
+        if not (pasta / arq).exists() and (pasta.parent / 'lote' / arq).exists():
+            shutil.copy(pasta.parent / 'lote' / arq, pasta / arq)
+    vistas = {r[0] for r in con.execute("SELECT op_id FROM operations WHERE op_id LIKE ? AND status = 'ok'",
+                                        (f'{episode_id}:visao:b%:r0',))}
+    faltam = [b for b in blocos if not (pasta / f"b{b['ordem']:02d}.png").exists()
+              and f"{episode_id}:visao:b{b['ordem']:02d}:r0" not in vistas]
+    falhas = []
+    if faltam and str(nome).startswith('batches/'):
+        try:
+            _, falhas = extrair_imagens(get(nome), faltam, pasta, so_estas=True)
+        except Exception as e:   # noqa: BLE001  (lote já expirado no fornecedor: o avulso cobre o que falta)
+            falhas = [{'bloco': None, 'motivo': f'lote pago não pôde ser buscado de novo: {e}'[:200]}]
+    saida = {b['ordem']: pasta / f"b{b['ordem']:02d}.png" for b in blocos if (pasta / f"b{b['ordem']:02d}.png").exists()}
+    return {'imagens': saida, 'falhas': falhas, 'lote': nome}
+
+
+def extrair_imagens(job, blocos, pasta: Path, so_estas=False):
     """Salva as imagens de um lote concluído, já tratadas em 1080p. Devolve ({ordem: caminho}, falhas)."""
     respostas = _procura(job, 'inlinedResponses')
     if isinstance(respostas, dict):
@@ -371,6 +396,8 @@ def extrair_imagens(job, blocos, pasta: Path):
         # conhecida é descartada em vez de ir para o bloco da mesma posição (PROD-OPT-01)
         chave = (r.get('metadata') or {}).get('key')
         dados = _procura(r, 'inlineData')
+        if chave not in esperadas and so_estas and re.fullmatch(r'b\d\d', str(chave)):
+            continue                     # resgate parcial: as outras cenas do lote já estão na pasta
         if chave not in esperadas:
             falhas.append({'bloco': None, 'motivo': f'resposta sem chave de bloco conhecida ({chave!r}): descartada',
                            'cobrada': bool(dados)})
