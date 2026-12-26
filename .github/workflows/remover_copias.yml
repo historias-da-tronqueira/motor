@@ -10,6 +10,9 @@ on:
       simular:
         description: "sim = só mostra o que faria"
         default: "sim"
+      publicas:
+        description: "sim = cópias que já estrearam; ids em pares COPIA=ORIGINAL"
+        default: "nao"
 permissions:
   contents: read
 concurrency:
@@ -32,7 +35,9 @@ jobs:
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
           IDS: ${{ inputs.ids }}
           SIMULAR: ${{ inputs.simular }}
+          PUBLICAS: ${{ inputs.publicas }}
         run: |
-          for i in $IDS; do case "$i" in *[!A-Za-z0-9_-]*|"") echo "id inválido: $i"; exit 1;; esac; done
+          for i in $IDS; do case "$i" in *[!A-Za-z0-9_=-]*|"") echo "id inválido: $i"; exit 1;; esac; done
           extra=(); if [ "$SIMULAR" = "sim" ]; then extra=(--simular); fi
-          python3 scripts/remover_copias.py $IDS "${extra[@]}"
+          if [ "$PUBLICAS" = "sim" ]; then extra+=(--publicas); fi
+          python3 scripts/remover_copias.py "${extra[@]}" -- $IDS
