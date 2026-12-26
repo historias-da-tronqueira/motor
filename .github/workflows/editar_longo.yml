@@ -17,6 +17,10 @@ on:
         description: "sim troca no release; nao só monta e confere"
         required: false
         default: "sim"
+      refazer:
+        description: "sim monta de novo mesmo que os blocos já tenham saído"
+        required: false
+        default: "nao"
 permissions:
   contents: read
 concurrency:
@@ -48,9 +52,11 @@ jobs:
           RETIRAR: ${{ inputs.retirar }}
           CAPITULOS: ${{ inputs.capitulos }}
           ENVIAR: ${{ inputs.enviar }}
+          REFAZER: ${{ inputs.refazer }}
         run: |
           [[ "$EPISODIO" =~ ^EP-[0-9]{4}$ && "$RETIRAR" =~ ^[0-9,\ -]{1,60}$ ]] || { echo "entrada inválida"; exit 1; }
           if [ "$ENVIAR" = "sim" ]; then modo=(); else modo=(--sem-enviar); fi
+          if [ "$REFAZER" = "sim" ]; then modo+=(--refazer); fi
           python3 scripts/editar_longo.py --banco estado/tronqueira.db --episodio "$EPISODIO" --retirar "$RETIRAR" \
             --capitulos "$CAPITULOS" --pasta "ed/$EPISODIO" "${modo[@]}"
       - name: Gravar o estado

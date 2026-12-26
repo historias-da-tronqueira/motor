@@ -153,6 +153,26 @@ def _duracao(wav: Path) -> float:
                                           '-of', 'csv=p=0', str(wav)]))
 
 
+ALCANCE_SILENCIO_S = 1.5
+
+
+def encostar_no_silencio(cortes: list, silencios: list) -> tuple:
+    """(cortes, mudanças). O corte que caiu dentro da fala vai para o meio do silêncio mais próximo, até 1,5 s.
+    26/12/2026: o Whisper erra o tempo de uma palavra de vez em quando, e a pausa entre blocos entrava no meio dela
+    ("O... batalá" no EP-0035). O primeiro e o último corte são as pontas do áudio e não mudam."""
+    out, mudou = list(cortes), []
+    for i in range(1, len(cortes) - 1):
+        c = cortes[i]
+        if any(a <= c <= b for a, b in silencios):
+            continue
+        perto = [(max(a - c, c - b), (a + b) / 2) for a, b in silencios
+                 if max(a - c, c - b) <= ALCANCE_SILENCIO_S and out[i - 1] + 0.5 < (a + b) / 2 < cortes[i + 1] - 0.5]
+        if perto:
+            out[i] = min(perto)[1]
+            mudou.append([round(c, 3), round(out[i], 3)])
+    return out, mudou
+
+
 def pontos_de_corte(silencios, total_s, palavras) -> list:
     """Escolhe, para cada fronteira entre blocos, o silêncio mais próximo da posição esperada pela
     proporção de palavras. Sem silêncio por perto (mais de 25% de um bloco), corta na proporção."""
@@ -231,7 +251,9 @@ def dividir_ato(wav_ato: Path, blocos, pasta: Path, transcrever=None) -> dict:
         r = alinhamento.alinhar([b['narracao'] for b in blocos], transcricao, total)
         diag = {'metodo': 'whisper', **{k: r[k] for k in ('casadas', 'por_bloco', 'sobras_inicio', 'texto_sobras_inicio', 'sobras')}}
         if r['casadas'] >= alinhamento.MIN_CASADAS:
-            cortes = r['cortes']
+            cortes, mexidos = encostar_no_silencio(r['cortes'], _silencios(wav_ato))
+            if mexidos:
+                diag['cortes_levados_ao_silencio'] = mexidos
             palavras_blocos = r['palavras']
         else:
             diag['metodo'] = 'silencio (whisper casou pouco)'

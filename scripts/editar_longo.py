@@ -2,11 +2,12 @@
 já pagas (EP-0035, 26/12/2026: o ato 3 recontava o ato 2).
 
     editar_longo.py --banco estado/tronqueira.db --episodio EP-0035 --retirar 27-32 --pasta PASTA
-                    --capitulos '[[1,"A missão"],[8,"A descida"],[17,"O despertar"]]' [--sem-enviar]
+                    --capitulos '[[1,"A missão"],[8,"A descida"],[17,"O despertar"]]' [--sem-enviar] [--refazer]
 
 Recusa se o longo já foi para o YouTube, se o roteiro sem os blocos não passa nos portões ou se perde alguma fonte. A
 versão anterior dos arquivos trocados fica no release com o prefixo v1__ (o vídeo não: ele se refaz com os ativos).
-Os números dos blocos não mudam, para imagens e registros continuarem batendo. Rodar de novo dá no mesmo resultado.
+Os números dos blocos não mudam, para imagens e registros continuarem batendo. Se os blocos já saíram, não faz nada; com
+--refazer, monta de novo mesmo assim (ex.: depois de uma correção no corte da voz).
 """
 import argparse
 import difflib
@@ -111,6 +112,7 @@ def main():
     a.add_argument('--capitulos', required=True)
     a.add_argument('--pasta', type=Path, required=True)
     a.add_argument('--sem-enviar', action='store_true')
+    a.add_argument('--refazer', action='store_true')
     a = a.parse_args()
     ep, fora, pasta = a.episodio, faixa(a.retirar), a.pasta
     cal = json.loads((RAIZ / 'docs' / 'calendario_lancamento.json').read_text(encoding='utf-8'))
@@ -124,13 +126,16 @@ def main():
     con.row_factory = sqlite3.Row
     antes = json.loads((pasta / 'roteiro.json').read_text(encoding='utf-8'))
     rot = sem_blocos(antes, fora)
-    if len(rot['blocos']) == len(antes['blocos']):
+    v1 = pasta / 'v1' / 'roteiro.json'
+    retirados = [b for b in (json.loads(v1.read_text(encoding='utf-8')) if v1.exists() else antes)['blocos'] if b['ordem'] in fora]
+    if len(rot['blocos']) == len(antes['blocos']) and not a.refazer:
         print(f'{ep}: os blocos já tinham saído; nada a fazer')
         return
     portao = portoes(con, antes, rot)
     (pasta / 'v1').mkdir(exist_ok=True)
     for r in TROCADOS + [f"voz/ato{x}.wav" for x in sorted({b['ato'] for b in antes['blocos'] if b['ordem'] in fora})]:
-        shutil.copy(pasta / r, pasta / 'v1' / r.replace('/', '_'))
+        if not v1.exists() or r != 'roteiro.json' and not (pasta / 'v1' / r.replace('/', '_')).exists():
+            shutil.copy(pasta / r, pasta / 'v1' / r.replace('/', '_'))          # a primeira versão nunca é coberta
 
     auds = recortar_voz(antes, rot, pasta)
     origem = montagem.origem_da_imagem(rot['blocos'])
@@ -143,7 +148,7 @@ def main():
             c['centro_x'], c['centro_y'] = p['x'], p.get('y')
     v = render.renderizar(cenas, str(pasta / 'video_1080p.mp4'))
     Path(v['srt']).replace(pasta / 'legendas.srt')
-    ouvido = conferir_video(pasta, rot, [b for b in antes['blocos'] if b['ordem'] in fora])
+    ouvido = conferir_video(pasta, rot, retirados)
     direitos = licencas.verificar(json.loads(licencas.REGISTRO.read_text(encoding='utf-8')))
     rel = {'episodio': ep, 'render': {k: v[k] for k in ('ok', 'erros', 'duracao_s', 'lufs')}, 'sons_faltando': falta, 'ouvido': ouvido, 'direitos': direitos}
     print(json.dumps(rel, ensure_ascii=False, indent=1), flush=True)
