@@ -86,6 +86,22 @@ def pessoas_reais(con, pauta_id: str) -> list:
     return sorted(nomes)
 
 
+# Nos 29 episódios aprovados até 26/12/2026: o EP-0035 deu 0,39; o seguinte, com final legítimo, 0,31; a mediana, 0,20.
+MAX_RECONTA = 0.35
+
+
+def ato_final_reconta(blocos: list) -> float:
+    """Média, nos blocos do último ato (menos o fechamento fixo), da maior parte de palavras já dita num bloco anterior."""
+    def raizes(b):
+        return {w[:6] for w in re.findall(r'\w{4,}', (b.get('narracao') or '').lower())}
+    atos = {b.get('ato') or 1 for b in blocos}
+    ultimo = [b for b in blocos if (b.get('ato') or 1) == max(atos)][:-1] if len(atos) > 1 else []
+    antes = [raizes(b) for b in blocos if (b.get('ato') or 1) != max(atos)]
+    if len(ultimo) < 3:                                   # com um ou dois blocos a média não diz nada
+        return 0.0
+    return sum(max(len(raizes(b) & a) for a in antes) / max(1, len(raizes(b))) for b in ultimo) / len(ultimo)
+
+
 def avaliar_execucao(blocos: list, pessoas=(), catalogo=None, protege_menor=False) -> list:
     catalogo = catalogo or carregar_catalogo()
     erros = []
@@ -152,4 +168,11 @@ def avaliar_execucao(blocos: list, pessoas=(), catalogo=None, protege_menor=Fals
                 falha(b, 'X13', f'a narração repete a do bloco {blocos[j].get("ordem")}: cada bloco precisa fazer a '
                                 'história andar; escreva o que acontece depois, ou junte os dois')
                 break
+    # X14 (26/12/2026): ato final que reconta o anterior com outras palavras. No EP-0035 o ato 2 já terminava a história e o
+    # ato 3 a contou de novo; o X13 só pega cópia. Medida: quanto do vocabulário de cada bloco final já está num bloco só.
+    r = ato_final_reconta(blocos)
+    if r > MAX_RECONTA:
+        falha(next(b for b in blocos if b.get('ato') == blocos[-1].get('ato')), 'X14',
+              f'o último ato reconta o que os atos anteriores já contaram ({r:.0%} das palavras repetidas): comece de onde o '
+              'ato anterior parou e conte só o que ainda não aconteceu')
     return erros
