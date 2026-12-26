@@ -275,3 +275,23 @@ def test_video_omitido_pela_lista_do_canal_e_lido_pelo_id():
     assert [v['id'] for v in tudo] == ['A', 'K5cisdZTkR8'] and pedidos == ['APAGADO,K5cisdZTkR8']
     assert P.completar_envios('tk', lista, {'A'}, get=get) == lista              # nada faltando: nenhuma consulta
     assert P.ids_conhecidos(None) == set()
+
+
+def test_teste_de_duracao_um_de_cada_por_dia_e_horario_que_se_inverte():
+    a = longo('EP-0001', date(2026, 12, 1), n=4)
+    b = longo('EP-0003', date(2026, 12, 2), n=4)
+    for c in b['cortes']:
+        c['curto'] = True
+    plano = shorts.planejar([a, b], {}, datetime(2026, 12, 3, 10, 0, tzinfo=timezone.utc))
+    por_dia, meio_dia = {}, []
+    for p in sorted(plano, key=lambda p: p['instante']):
+        por_dia.setdefault(p['dia'], []).append(p['episodio'])
+        if p['hora'] == '12:00':
+            meio_dia.append(p['episodio'])
+        assert not {'_curto', '_desde'} & set(p)
+    assert all(sorted(x) == ['EP-0001', 'EP-0003'] for x in por_dia.values())
+    assert meio_dia.count('EP-0001') == meio_dia.count('EP-0003') == 2
+    # refeito no dia seguinte, com os dois primeiros no canal, o que falta fica onde estava
+    no_canal = {p['chave']: p['instante'] for p in plano if p['dia'] == date(2026, 12, 3)}
+    de_novo = shorts.planejar([a, b], {}, datetime(2026, 12, 4, 10, 0, tzinfo=timezone.utc), no_canal)
+    assert {p['chave']: p['instante'] for p in de_novo} == {p['chave']: p['instante'] for p in plano}

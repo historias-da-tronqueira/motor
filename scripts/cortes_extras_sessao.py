@@ -22,6 +22,7 @@ cortes_sessao.yml monta no Actions com essas escolhas e grava no release (--guar
 
 escolhas.json: [{"bloco_inicial": 23, "bloco_final": 26, "capa": ["Linha 1", "Linha 2"], "titulo": "...", "por_que": "...",
                  "centros": {"23": 0.65, "24": 0.5}}]   # centros: onde está o assunto em cada pintura, de 0 a 1
+"curto": true na escolha troca a janela para 30 a 45 s (teste de duração T6, 26/12/2026).
 """
 import argparse
 import json
@@ -133,7 +134,7 @@ def montar_escolhas(con, guarda, ep, pasta, rot, tl, existentes, escolhas, envia
             cenas[x]['centro_x'] = min(max(centros.get(str(rot['blocos'][x]['ordem']), 0.5), 0.0), 1.0)
         m = cortes.montar(cenas, tl, pasta / 'video_1080p.mp4', idx, pasta / 'cortes' / f'corte_{k}.mp4')
         feitos.append({**m, 'titulo': c['titulo'], 'capa': c['capa'], 'blocos': [c['bloco_inicial'], c['bloco_final']],
-                       'extra': True, 'escolhido_por': 'claude-sessao'})
+                       'extra': True, 'escolhido_por': 'claude-sessao', **({'curto': True} if c.get('curto') is True else {})})
         print('CORTE', k, 'ok' if m['ok'] else 'REPROVADO', m.get('erros'), m.get('lufs'), c['titulo'])
     # só o envio mexe no cortes.json: a prévia não pode virar "existente" na próxima rodada
     arq = pasta / 'cortes' / ('cortes.json' if enviar else 'cortes.previa.json')
