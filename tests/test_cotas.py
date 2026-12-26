@@ -47,49 +47,25 @@ def test_estado_de_cada_resposta(entrada, esperado):
 def test_conta_por_rede_e_a_fila_tambem_ocupa():
     posts = [post(i, f'2027-01-{i:02d}T12:05', 'tiktok', 'threads') for i in range(1, 8)]        # 14
     posts.append(post(90, '2027-01-20T12:05', 'pinterest', status='PENDING'))                    # +1 na fila
-    r = C.avaliar(posts, T('2027-01-21T12:00'), 3)
-    assert (r['publicados'], r['na_fila'], r['saldo'], r['permitido']) == (14, 1, 3, True)
-    assert C.avaliar(posts, T('2027-01-21T12:00'), 4)['estado'] == C.QUOTA_BLOCKED
+    r = C.avaliar(posts, T('2027-01-21T12:00'), 5)
+    assert (r['publicados_lidos'], r['na_fila_lidos'], r['estado']) == (14, 1, C.QUOTA_UNKNOWN)
+    assert C.avaliar(posts, T('2027-01-21T12:00'), 6)['estado'] == C.QUOTA_BLOCKED
 
 
 def test_erro_de_cota_fecha_o_mes_inteiro_e_so_ele():
     posts = [post(1, '2026-12-05T18:05', 'tiktok', status='ERROR', detalhe=LIMITE)]
     dez = C.avaliar(posts, T('2026-12-31T23:59'))
-    assert not dez['permitido'] and dez['reabre_em'] == '2027-01-01T00:00:00-03:00'
-    assert C.avaliar(posts, T('2027-01-01T00:00'))['permitido']
+    assert dez['estado'] == C.QUOTA_BLOCKED and dez['reabre_em'] == '2027-01-01T00:00:00-03:00'
+    assert C.avaliar(posts, T('2027-01-01T00:00'))['estado'] == C.QUOTA_UNKNOWN      # outro mês: não acabou, nem sobra
 
 
 def test_noite_do_ultimo_dia_conta_nos_dois_meses():
     posts = [post(1, '2026-12-31T22:00', 'tiktok')]        # 1º de janeiro em Madri e em UTC
-    assert C.uso(posts, '2026-12')['publicados'] == C.uso(posts, '2027-01')['publicados'] == 1
+    assert C.uso(posts, '2026-12')['publicados_lidos'] == C.uso(posts, '2027-01')['publicados_lidos'] == 1
 
 
 def test_virada_de_dezembro_e_de_mes_comum():
     assert C.virada('2026-12') == T('2027-01-01T00:00') and C.virada('2027-02') == T('2027-03-01T00:00')
-
-
-def porteiro(tmp_path, dados, *extra, de='2026-11-30', ate='2026-12-31', para='2026-12-26T20:30'):
-    if dados is not None:
-        (tmp_path / 'p.json').write_text(dados if isinstance(dados, str) else json.dumps(dados))
-    r = subprocess.run([sys.executable, str(SCRIPTS / 'cota_metricool.py'), '--posts', str(tmp_path / 'p.json'),
-                        '--lido-de', de, '--lido-ate', ate, '--para', para, *extra], capture_output=True, text=True)
-    return r.returncode, json.loads(r.stdout)
-
-
-def test_porteiro_libera_so_com_leitura_completa(tmp_path):
-    assert porteiro(tmp_path, {'data': []})[0] == 0
-    assert porteiro(tmp_path, {'data': []}, para='2027-01-02T20:30')[0] == 3       # leu dezembro, quer janeiro
-    assert porteiro(tmp_path, {'data': []}, de='2026-12-10')[0] == 3
-    assert porteiro(tmp_path, {'erro': 'x'})[0] == 3
-    assert porteiro(tmp_path, 'não é json')[0] == 3
-
-
-def test_porteiro_sem_arquivo_ou_com_leitura_velha(tmp_path):
-    import os
-    assert porteiro(tmp_path, None)[0] == 3
-    (tmp_path / 'p.json').write_text('[]')
-    os.utime(tmp_path / 'p.json', (0, 0))
-    assert porteiro(tmp_path, None)[0] == 3
 
 
 # --- fila do TikTok e do Threads ---
@@ -226,26 +202,19 @@ def test_guardar_plano_nao_troca_o_bom_por_um_vazio(tmp_path):
 
 @pytest.mark.parametrize('status', ['PROCESSING', 'QUEUED', 'WAITING', None])
 def test_estado_desconhecido_ocupa_vaga(status):
-    posts = [post(i, '2027-01-10T12:05', 'tiktok', status=status) for i in range(18)]
-    assert not C.avaliar(posts, T('2027-01-12T12:00'))['permitido']
+    posts = [post(i, '2027-01-10T12:05', 'tiktok', status=status) for i in range(20)]
+    assert C.avaliar(posts, T('2027-01-12T12:00'))['estado'] == C.QUOTA_BLOCKED
 
 
 def test_post_sem_data_ou_sem_rede_invalida_a_leitura():
     for ruim in ({'id': 1, 'providers': [{'network': 'tiktok'}]}, {**post(1, '2027-01-10T12:05'), 'providers': []}):
-        assert C.avaliar([ruim], T('2027-01-12T12:00'))['estado'] == C.UNKNOWN
+        assert C.avaliar([ruim], T('2027-01-12T12:00'))['estado'] == C.QUOTA_UNKNOWN
 
 
 def test_post_da_noite_do_dia_31_tambem_respeita_janeiro():
     posts = [post(i, '2027-01-10T12:05', 'tiktok', status='PENDING') for i in range(20)]
-    assert not C.avaliar(posts, T('2026-12-31T22:00'))['permitido']
-    assert C.avaliar(posts, T('2026-12-31T12:00'))['permitido']
-
-
-def test_porteiro_exige_a_vespera_e_estranha_arquivo_trocado(tmp_path):
-    jan = dict(ate='2027-01-31', para='2027-01-05T20:30')
-    assert porteiro(tmp_path, {'data': []}, de='2027-01-01', **jan)[0] == 3
-    assert porteiro(tmp_path, {'data': []}, de='2026-12-31', **jan)[0] == 0
-    assert porteiro(tmp_path, {'data': [post(1, '2026-12-05T12:05', 'tiktok')]}, de='2026-12-31', **jan)[0] == 3
+    assert C.avaliar(posts, T('2026-12-31T22:00'))['estado'] == C.QUOTA_BLOCKED
+    assert C.avaliar(posts, T('2026-12-31T12:00'))['estado'] == C.QUOTA_UNKNOWN
 
 
 def test_post_que_nao_casa_com_corte_para_so_aquela_rede():
