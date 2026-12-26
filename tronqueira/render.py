@@ -208,7 +208,6 @@ def renderizar(cenas: list, saida: str, trilha: str = None) -> dict:
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         clipes_v, clipes_a = [], []
-        fmt = 'aresample=48000,aformat=channel_layouts=stereo'
         # passagem de cada cena para a seguinte: corte seco se a seguinte é detalhe da mesma imagem, fusão nos demais
         fusoes = [CORTE_S if cenas[i + 1].get('recorte') and cenas[i + 1]['image'] == cenas[i]['image'] else FUSAO_IMAGEM_S
                   for i in range(n - 1)]
@@ -237,21 +236,8 @@ def renderizar(cenas: list, saida: str, trilha: str = None) -> dict:
             _run(['ffmpeg', '-y', '-v', 'error', *entrada, '-t', f'{dur_v:.3f}',
                   '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'veryfast', '-crf', '20', '-an', str(v)])
             clipes_v.append((v, dur_v))
-            # áudio da cena: fala + pausa, com o efeito pontual no começo (sai em fade, sem corte no fim da cena)
-            entradas = ['-i', str(c['audio'])]
-            partes, mix = [f"[0:a]{fmt},apad=whole_dur={dur}[fala]"], ['[fala]']
-            if c.get('efeito'):
-                entradas += ['-i', str(c['efeito'])]
-                partes.append(f"[1:a]{fmt},atrim=0:{dur},volume={VOLUME_EFEITO},"
-                              f"afade=t=out:st={max(0, dur - 0.4):.2f}:d=0.4[efe]")
-                mix.append('[efe]')
-            if len(mix) > 1:
-                partes.append(f"{''.join(mix)}amix=inputs={len(mix)}:duration=first:normalize=0[a]")
-            else:
-                partes[0] = partes[0].replace('[fala]', '[a]')
             a = tmp / f"{c['scene_id']}.wav"
-            _run(['ffmpeg', '-y', '-v', 'error', *entradas, '-filter_complex', ';'.join(partes), '-map', '[a]',
-                  '-t', str(dur), '-c:a', 'pcm_s16le', str(a)])
+            _audio_da_cena(c, dur, a)
             clipes_a.append(a)
         video = tmp / 'video.mp4'
         _fundir_imagens(clipes_v, [t['duracao_s'] for t in tl['cenas']], video, tmp, fusoes)
@@ -266,13 +252,10 @@ def renderizar(cenas: list, saida: str, trilha: str = None) -> dict:
                     '-f', 'lavfi', '-t', f"{tl['total_s']:.3f}", '-i', FUNDO_SALA]
         faixa_trilha = tmp / 'trilha.wav'
         if _faixa_de_trilha(cenas, tl, faixa_trilha, tmp, trilha):
-            # a trilha abaixa sob a voz (sidechain com a fala como chave) e entra por baixo de tudo
             entradas += ['-i', str(faixa_trilha)]
-            mistura = ("[1:a]asplit=2[f1][f2];[4:a]volume=" + str(VOLUME_TRILHA) + "[m];"
-                       "[m][f1]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=400[md];"
-                       "[f2][2:a][3:a][md]amix=inputs=4:duration=first:normalize=0[mx]")
+            mistura = _mistura(True)
         else:
-            mistura = "[1:a][2:a][3:a]amix=inputs=3:duration=first:normalize=0[mx]"
+            mistura = _mistura(False)
         filtro = mistura + ';[mx]' + _loudnorm_medido(entradas, mistura) + '[a]'
         _run(['ffmpeg', '-y', '-v', 'error', *entradas, '-filter_complex', filtro,
               '-map', '0:v', '-map', '[a]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000',
@@ -283,6 +266,31 @@ def renderizar(cenas: list, saida: str, trilha: str = None) -> dict:
     relatorio['srt'] = str(srt)
     saida.with_suffix('.timeline.json').write_text(json.dumps(tl, ensure_ascii=False, indent=1), encoding='utf-8')
     return relatorio
+
+
+def _audio_da_cena(c: dict, dur: float, destino: Path):
+    """Fala + pausa, com o efeito pontual no começo (sai em fade, sem corte no fim da cena)."""
+    fmt = 'aresample=48000,aformat=channel_layouts=stereo'
+    entradas = ['-i', str(c['audio'])]
+    if c.get('efeito'):
+        entradas += ['-i', str(c['efeito'])]
+        filtro = (f"[0:a]{fmt},apad=whole_dur={dur}[fala];[1:a]{fmt},atrim=0:{dur},volume={VOLUME_EFEITO},"
+                  f"afade=t=out:st={max(0, dur - 0.4):.2f}:d=0.4[efe];[fala][efe]amix=inputs=2:duration=first:normalize=0[a]")
+    else:
+        filtro = f'[0:a]{fmt},apad=whole_dur={dur}[a]'
+    _run(['ffmpeg', '-y', '-v', 'error', *entradas, '-filter_complex', filtro, '-map', '[a]',
+          '-t', str(dur), '-c:a', 'pcm_s16le', str(destino)])
+
+
+def _mistura(com_trilha: bool, so_trilha: bool = False, volume: float = VOLUME_TRILHA) -> str:
+    """Entradas: 1 fala+efeitos, 2 ambiente, 3 fundo de sala e 4 trilha. A trilha abaixa sob a voz (sidechain com a fala
+    como chave) e entra por baixo de tudo. so_trilha: devolve só a trilha já abaixada, para medir; volume: outro nível de trilha (piloto)."""
+    if not com_trilha:
+        return '[1:a][2:a][3:a]amix=inputs=3:duration=first:normalize=0[mx]'
+    trilha = (f'[4:a]volume={volume}[m];[m][f1]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=400')
+    if so_trilha:
+        return f'[1:a]anull[f1];{trilha}[mx]'
+    return f'[1:a]asplit=2[f1][f2];{trilha}[md];[f2][2:a][3:a][md]amix=inputs=4:duration=first:normalize=0[mx]'
 
 
 def _fundir_imagens(clipes_v: list, duracoes: list, destino: Path, tmp: Path, fusoes: list = None):
