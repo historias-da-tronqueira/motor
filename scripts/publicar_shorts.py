@@ -244,7 +244,7 @@ def main():
             longos.append({'episodio': ep, 'data': date.fromisoformat(e['data']), 'video_id': e.get('youtube_video_id'),
                            'titulo': meta['titulo'],
                            # n = posição em cortes.json contando os que falharam: a mesma numeração do aprendizado
-                           'cortes': [{'n': n, 'arquivo': c['arquivo'], 'titulo': c.get('titulo')}
+                           'cortes': [{'n': n, 'arquivo': c['arquivo'], 'titulo': c.get('titulo'), 'curto': c.get('curto') is True}
                                       for n, c in enumerate(cortes, 1) if c.get('ok', True)]})
         plano = shorts.planejar(longos, ocupados, agora, por_chave, recusados)
         Path('agenda_shorts.json').write_text(json.dumps(plano, ensure_ascii=False, indent=1, default=str), encoding='utf-8')

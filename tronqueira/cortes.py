@@ -30,6 +30,8 @@ W, H = 1080, 1920
 MODELO = 'claude-sonnet-5-5'
 # 61 s: o TikTok só paga vídeo com mais de 1 minuto; 90 s: limite do Reels pela API da Meta (16/11/2026)
 DUR_MIN, DUR_MAX = 61.0, 90.0
+# teste de duração (T6, 26/12/2026): o corte marcado com "curto" na escolha usa esta janela, e só ele
+CURTO_MIN, CURTO_MAX = 30.0, 45.0
 CAPA_S, CONVITE_S = 2.5, 2.5
 Y_IMAGEM = 560                         # topo da imagem 16:9 na variante "desfoque" (altura 608)
 Y_LEGENDA = 1340                       # base da legenda (acima dos 420 px de interface embaixo)
@@ -55,6 +57,10 @@ FORMATO = {'cortes': [{'bloco_inicial': 'número do bloco', 'bloco_final': 'núm
                        'por_que': 'uma frase: o gancho e o fim'}]}
 
 
+def janela_de(corte: dict) -> tuple:
+    return (CURTO_MIN, CURTO_MAX) if corte.get('curto') is True else (DUR_MIN, DUR_MAX)
+
+
 def blocos_com_tempo(rot: dict, tl: dict) -> list:
     return [{'bloco': b['ordem'], 'funcao': b.get('funcao'), 'inicio_s': round(c['inicio'], 1),
              'fim_s': round(c['inicio'] + c['duracao_s'], 1), 'duracao_s': round(c['duracao_s'], 1),
@@ -75,8 +81,9 @@ def checar(cortes: list, rot: dict, tl: dict) -> list:
             erros.append(f'corte {k}: o bloco final vem antes do inicial')
             continue
         dur = sum(tl['cenas'][x]['duracao_s'] for x in range(i, j + 1))
-        if not DUR_MIN <= dur <= DUR_MAX:
-            erros.append(f'corte {k}: {dur:.0f} s (de {DUR_MIN:.0f} a {DUR_MAX:.0f})')
+        minimo, maximo = janela_de(c)
+        if not minimo <= dur <= maximo:
+            erros.append(f'corte {k}: {dur:.0f} s (de {minimo:.0f} a {maximo:.0f})')
         if rot['blocos'][i].get('funcao') == 'ritual':
             erros.append(f'corte {k}: não começa no ritual de abertura ("Acende a vela")')
         if any(not (j < a or i > b) for a, b in usados):
@@ -163,9 +170,10 @@ def ajustar(c: dict, rot: dict, tl: dict) -> dict:
     dur = lambda a, b: sum(tl['cenas'][x]['duracao_s'] for x in range(a, b + 1))   # noqa: E731
     if rot['blocos'][i].get('funcao') == 'ritual' and i < j:
         i += 1
-    while dur(i, j) > DUR_MAX and j > i:
+    minimo, maximo = janela_de(c)
+    while dur(i, j) > maximo and j > i:
         j -= 1
-    while dur(i, j) < DUR_MIN and j + 1 < len(ordens) and dur(i, j + 1) <= DUR_MAX:
+    while dur(i, j) < minimo and j + 1 < len(ordens) and dur(i, j + 1) <= maximo:
         j += 1
     return {**c, 'bloco_inicial': ordens[i], 'bloco_final': ordens[j]}
 

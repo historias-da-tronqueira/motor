@@ -77,6 +77,29 @@ def _vaga(quando) -> tuple:
     return quando, HORA
 
 
+def distribuir(pendentes: list, usadas: set, limite: datetime):
+    """Dá uma vaga livre a cada corte pendente, na ordem da fila. Com cortes curtos na fila (teste de duração T6), cada
+    dia leva um curto e um no formato atual, e o horário se inverte no dia seguinte: nenhum dos dois fica só com o
+    meio-dia. A escolha sai da data, não da posição, porque o plano é refeito todo dia com a fila já menor."""
+    fila = list(pendentes)
+    teste = any(p['_curto'] for p in fila)
+    d = limite.astimezone(FUSO).date()
+    while fila:
+        for h in horas_do_dia(d):
+            if not fila or (d, h) in usadas or instante(d, h) < limite:
+                continue
+            if teste:
+                curto = (d.toordinal() + (h == SEGUNDA_HORA)) % 2 == 1
+                prontos = [p for p in fila if p['_desde'] <= d]
+                escolhido = next((p for p in prontos if p['_curto'] == curto), prontos[0] if prontos else None)
+            else:
+                escolhido = fila[0] if fila[0]['_desde'] <= d else None
+            if escolhido:
+                fila.remove(escolhido)
+                yield escolhido, (d, h)
+        d += timedelta(days=1)
+
+
 def planejar(longos: list[dict], ocupados: dict, agora: datetime, por_chave: dict | None = None,
              recusados=()) -> list[dict]:
     """longos: [{'episodio','data' (date),'video_id','titulo','cortes':[{'n','arquivo','titulo'}]}] em ordem de estreia.
@@ -89,7 +112,7 @@ def planejar(longos: list[dict], ocupados: dict, agora: datetime, por_chave: dic
     recusados = set(recusados)
     usadas = {_vaga(q) for q in list(ocupados.values()) + list(por_chave.values())}
     repetidos = Counter(titulo_short(c['titulo'] or lg['titulo']) for lg in longos for c in lg['cortes'])
-    plano, ultima = [], None
+    plano, pendentes = [], []
     limite = agora + ANTECEDENCIA
     for lg in sorted(longos, key=lambda x: x['data']):
         for c in lg['cortes']:
@@ -112,22 +135,14 @@ def planejar(longos: list[dict], ocupados: dict, agora: datetime, por_chave: dic
                 plano.append({**item, 'dia': None, 'hora': None, 'instante': None, 'enviado': False,
                               'quarentena': 'o YouTube recusou o envio anterior; conferir no Studio antes de reenviar'})
                 continue
-            d = max(limite.astimezone(FUSO).date(), lg['data'] + timedelta(days=1), ultima[0] if ultima else date.min)
-            escolhida = None
-            while escolhida is None:
-                for h in horas_do_dia(d):
-                    if (d, h) in usadas or instante(d, h) < limite:
-                        continue
-                    if ultima and (d, h) <= ultima:
-                        continue
-                    escolhida = (d, h)
-                    break
-                else:
-                    d += timedelta(days=1)
-            usadas.add(escolhida)
-            ultima = escolhida
-            plano.append({**item, 'dia': escolhida[0], 'hora': escolhida[1].strftime('%H:%M'),
-                          'instante': instante(*escolhida), 'enviado': False})
+            item['_desde'] = lg['data'] + timedelta(days=1)
+            item['_curto'] = c.get('curto') is True
+            plano.append(item)
+            pendentes.append(item)
+    for item, (d, h) in distribuir(pendentes, usadas, limite):
+        item.update({'dia': d, 'hora': h.strftime('%H:%M'), 'instante': instante(d, h), 'enviado': False})
+    for item in pendentes:
+        item.pop('_desde'), item.pop('_curto')
     return plano
 
 

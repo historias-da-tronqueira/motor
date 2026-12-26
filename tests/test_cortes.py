@@ -168,3 +168,10 @@ def test_pedido_de_cortes_exige_que_o_trecho_se_situe_sozinho():
     assert pedidos and all('quem é o personagem' in p for p in pedidos)
     ops = [r[0] for r in con.execute('SELECT op_id FROM operations')]
     assert 'EP-T:cortes:extras:v3' in ops
+
+
+def test_corte_curto_usa_a_janela_do_teste_e_o_normal_nao_muda():
+    c = {'bloco_inicial': 4, 'bloco_final': 5, 'capa': ['Só', 'isso']}
+    sem = lambda k: [e for e in cortes.checar([k], ROT, TL) if 'cortes (são' not in e]   # noqa: E731
+    assert any('42 s' in e for e in sem(c)) and not sem({**c, 'curto': True})
+    assert cortes.ajustar({**c, 'bloco_final': 7, 'curto': True}, ROT, TL)['bloco_final'] == 5

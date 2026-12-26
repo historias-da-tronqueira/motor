@@ -52,6 +52,9 @@ jobs:
         run: python scripts/coletar_meta.py --banco estado/tronqueira.db
       - name: Características para o aprendizado
         run: python scripts/aprendizado.py --banco estado/tronqueira.db --resumo
+      - name: Alarme de queda dos Shorts
+        continue-on-error: true
+        run: python scripts/alarme_shorts.py --banco estado/tronqueira.db
       - name: Aviso de saldo (Anthropic, Gemini e teto do mês)
         continue-on-error: true
         run: python scripts/aviso_saldo.py --banco estado/tronqueira.db

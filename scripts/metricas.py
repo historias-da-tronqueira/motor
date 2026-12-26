@@ -1,5 +1,6 @@
 """P9: grava as fotografias D+1/D+7/D+28 e, com --relatorio, abre a issue do relatório semanal."""
 import argparse
+import json
 import os
 import sqlite3
 import subprocess
@@ -86,6 +87,35 @@ def relatorio_site(con, tk, hoje, get=youtube.get):
     return '\n'.join(linhas)
 
 
+T6_INICIO = '2027-01-04'          # primeiro dia em que o curto e o formato atual dividem as vagas
+T6_CURTO_MAX_S = 46
+
+
+def relatorio_duracao(con) -> str:
+    """T6: Shorts de 30 a 45 s contra os de 61 a 90 s, publicados no mesmo período, na fotografia D+7."""
+    from statistics import median
+    linhas = ['', '## T6 · duração dos Shorts, em D+7', '']
+    grupos = {'30 a 45 s': [], 'formato atual': []}
+    for dur, dados in con.execute("""SELECT v.duracao_s, m.dados FROM videos_canal v
+                                     JOIN metricas_video m ON m.video_id = v.video_id AND m.marco = 'D+7'
+                                     WHERE v.short = 1 AND substr(v.publicado_em,1,10) >= ?""", (T6_INICIO,)):
+        d = json.loads(dados)
+        if d.get('views') is not None:
+            grupos['30 a 45 s' if dur <= T6_CURTO_MAX_S else 'formato atual'].append(d)
+    if not any(grupos.values()):
+        return '\n'.join(linhas + [f'Sem Shorts medidos desde {T6_INICIO}.'])
+    for nome, g in grupos.items():
+        if not g:
+            linhas.append(f'- {nome}: nenhum medido.')
+            continue
+        vistos = [d['averageViewPercentage'] for d in g if d.get('averageViewPercentage') is not None]
+        linhas.append(f"- {nome}: {len(g)} Shorts, mediana de {median(d['views'] for d in g):g} views"
+                      + (f', {median(vistos):.0f}% assistido' if vistos else '')
+                      + f", {sum(d.get('subscribersGained') or 0 for d in g)} inscritos.")
+    linhas.append('Decisão com 10 medidos em cada grupo.')
+    return '\n'.join(linhas)
+
+
 def main():
     a = argparse.ArgumentParser()
     a.add_argument('--banco', required=True)
@@ -101,6 +131,7 @@ def main():
         md = metricas.relatorio_semanal(con, tk, hoje, gasto_centavos=gasto_producao(con, hoje))
         md += relatorio_origem_cortes(con, tk, hoje) + '\n'
         md += relatorio_site(con, tk, hoje) + '\n'
+        md += relatorio_duracao(con) + '\n'
         Path('relatorio_semanal.md').write_text(md, encoding='utf-8')
         from tronqueira.config import registrar
         registrar(md, 'relatório semanal: só na issue do repositório dos dados')
