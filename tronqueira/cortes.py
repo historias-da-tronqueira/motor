@@ -301,6 +301,8 @@ def legenda_ass(palavras_no_tempo: list, capa: list, total: float) -> str:
         fim_grupo = min(g[-1][2] + 0.15, grupos[gi + 1][0][1] if gi + 1 < len(grupos) else total)
         for wi, (w, a, f) in enumerate(g):
             b = g[wi + 1][1] if wi + 1 < len(g) else fim_grupo
+            if b - a < 0.02 and len(g) > 1:
+                continue      # começa junto com a seguinte: as duas linhas apareciam empilhadas por 1 ou 2 quadros
             # caixa alta só nas palavras: as etiquetas de cor do ASS (\c&H...&) quebram se forem para maiúscula
             texto = ' '.join((amarelo + x[0].upper() + branco) if k == wi else x[0].upper() for k, x in enumerate(g))
             ev.append(f'Dialogue: 0,{_t(a)},{_t(max(b, a + 0.05))},Fala,,0,0,0,,{texto}')

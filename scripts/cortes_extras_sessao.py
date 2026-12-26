@@ -22,6 +22,7 @@ cortes_sessao.yml monta no Actions com essas escolhas e grava no release (--guar
 
 escolhas.json: [{"bloco_inicial": 23, "bloco_final": 26, "capa": ["Linha 1", "Linha 2"], "titulo": "...", "por_que": "...",
                  "centros": {"23": 0.65, "24": 0.5}}]   # centros: onde está o assunto em cada pintura, de 0 a 1
+"refaz": 2 refaz o corte 2, com o mesmo número (só corte escolhido na sessão e ainda não enviado às redes).
 "curto": true na escolha troca a janela para 30 a 45 s (teste de duração T6, 26/12/2026).
 """
 import argparse
@@ -77,13 +78,22 @@ def _faixas(rot, lista):
     return out
 
 
+def pode_refazer(n, existentes) -> bool:
+    return isinstance(n, int) and 1 <= n <= len(existentes) and existentes[n - 1].get('escolhido_por') == 'claude-sessao'
+
+
 def validar_escolhas(escolhas, existentes, rot, tl) -> tuple:
     """Devolve (aprovadas, recusadas com motivo). Mesmas regras de escolher_extras, com capa obrigatória."""
     ordens = [b['ordem'] for b in rot['blocos']]
-    usados = _faixas(rot, existentes)
-    vagas = MAX_POR_EPISODIO - len(existentes)
+    refeitos = {c.get('refaz') for c in escolhas if pode_refazer(c.get('refaz'), existentes)}
+    ficam = [e for n, e in enumerate(existentes, 1) if n not in refeitos]
+    usados = _faixas(rot, ficam)
+    vagas = MAX_POR_EPISODIO - len(ficam)
     boas, ruins = [], []
     for c in escolhas:
+        if c.get('refaz') is not None and c['refaz'] not in refeitos:
+            ruins.append({**c, 'erros': [f"não dá para refazer o corte {c['refaz']}: só os escolhidos na sessão"]})
+            continue
         c = cortes.ajustar(dict(c), rot, tl)
         c['capa'] = cortes.limpar_capa(c.get('capa'))
         erros = [e for e in cortes.checar([c], rot, tl) if 'cortes (são' not in e]
@@ -125,20 +135,29 @@ def montar_escolhas(con, guarda, ep, pasta, rot, tl, existentes, escolhas, envia
     origem = montagem.origem_da_imagem(rot['blocos'])
     imgs = {b['ordem']: pasta_img / f"b{origem[b['ordem']]:02d}.png" for b in rot['blocos']}
     cenas, _ = montagem.cenas_do_roteiro(rot, imgs, auds)
-    feitos = []
-    for k, c in enumerate(boas, start=len(existentes) + 1):
+    feitos, todos, k_novo = [], list(existentes), len(existentes)
+    for c in boas:
+        if c.get('refaz'):
+            k = c['refaz']
+        else:
+            k = k_novo = k_novo + 1
         idx = cortes.indices(rot, c)
-        centros = {str(k): float(v) for k, v in (c.get('centros') or {}).items()}
+        centros = {str(b): float(v) for b, v in (c.get('centros') or {}).items()}
         for x in range(idx['i'], idx['j'] + 1):
             # enquadramento escolhido olhando a pintura (0 = borda esquerda, 1 = direita); sem indicação, o centro
             cenas[x]['centro_x'] = min(max(centros.get(str(rot['blocos'][x]['ordem']), 0.5), 0.0), 1.0)
         m = cortes.montar(cenas, tl, pasta / 'video_1080p.mp4', idx, pasta / 'cortes' / f'corte_{k}.mp4')
         feitos.append({**m, 'titulo': c['titulo'], 'capa': c['capa'], 'blocos': [c['bloco_inicial'], c['bloco_final']],
                        'extra': True, 'escolhido_por': 'claude-sessao', **({'curto': True} if c.get('curto') is True else {})})
+        if c.get('refaz'):
+            if m['ok']:               # refeito que reprovou não derruba o que já estava bom
+                todos[k - 1] = feitos[-1]
+        else:
+            todos.append(feitos[-1])
         print('CORTE', k, 'ok' if m['ok'] else 'REPROVADO', m.get('erros'), m.get('lufs'), c['titulo'])
     # só o envio mexe no cortes.json: a prévia não pode virar "existente" na próxima rodada
     arq = pasta / 'cortes' / ('cortes.json' if enviar else 'cortes.previa.json')
-    arq.write_text(json.dumps(existentes + feitos, ensure_ascii=False, indent=1), encoding='utf-8')
+    arq.write_text(json.dumps(todos, ensure_ascii=False, indent=1), encoding='utf-8')
     if enviar and onde == 'release':
         guarda.guardar(pasta, [f"cortes/{f['arquivo']}" for f in feitos if f['ok']] + ['cortes/cortes.json'])
         print(f"guardado no release midia-{ep}: {', '.join(f['arquivo'] for f in feitos if f['ok'])}")
