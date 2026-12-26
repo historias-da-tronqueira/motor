@@ -118,3 +118,70 @@ def test_lote_de_imagens_ja_pago_nao_cria_outro(con, tmp_path):
     r = midia.gerar_imagens_lote(con, 'EP-0099', [{'ordem': 1}, {'ordem': 2}], 'x', tmp_path,
                                  post=lambda *a, **k: pytest.fail('criou outro lote'))
     assert list(r['imagens']) == [1]
+
+
+def _job(*ordens):
+    import base64, io
+    from PIL import Image
+    buf = io.BytesIO(); Image.new('RGB', (1376, 768), (80, 50, 30)).save(buf, 'PNG')
+    img = {'candidates': [{'content': {'parts': [{'inlineData': {'data': base64.b64encode(buf.getvalue()).decode()}}]}}]}
+    return {'name': 'batches/1', 'metadata': {'state': 'BATCH_STATE_SUCCEEDED'}, 'response': {'inlinedResponses': {
+        'inlinedResponses': [{'metadata': {'key': f'b{o:02d}'}, 'response': img} for o in ordens]}}}
+
+
+def _lote_pago(con):
+    con.execute("INSERT INTO operations (op_id, provider, status, estimate_cents, cost_cents, result_ref, created_at, "
+                "updated_at) VALUES ('EP-0099:imagens:lote', 'g', 'ok', 1, 1, 'batches/1', 't', 't')")
+    con.commit()
+
+
+def test_lote_pago_e_perdido_e_buscado_de_novo_sem_comprar(con, tmp_path):
+    """EP-0038, 26/12/2026: o saldo acabou na conferência e as 29 imagens pagas sumiram com a máquina."""
+    _lote_pago(con)
+    con.execute("INSERT INTO operations (op_id, provider, status, estimate_cents, created_at, updated_at) "
+                "VALUES ('EP-0099:visao:b03:r0', 'g', 'ok', 1, 't', 't')")      # conferida e apagada: não volta
+    con.commit()
+    blocos = [{'ordem': n} for n in (1, 2, 3)]
+    r = midia.gerar_imagens_lote(con, 'EP-0099', blocos, 'x', tmp_path / 'imagens', get=lambda n: _job(1, 2, 3, 4),
+                                 post=lambda *a, **k: pytest.fail('comprou de novo'))
+    assert sorted(r['imagens']) == [1, 2] and not r['falhas']
+    assert not (tmp_path / 'imagens' / 'b03.png').exists()
+
+
+def test_lote_expirado_no_fornecedor_nao_derruba(con, tmp_path):
+    _lote_pago(con)
+
+    def some(n):
+        raise OSError('404')
+    r = midia.gerar_imagens_lote(con, 'EP-0099', [{'ordem': 1}], 'x', tmp_path / 'imagens', get=some)
+    assert r['imagens'] == {} and 'buscado de novo' in r['falhas'][0]['motivo']
+
+
+def test_saldo_esgotado_na_conferencia_guarda_o_lote_antes_de_parar(con, tmp_path, monkeypatch):
+    from tronqueira import producao
+    from tronqueira.guarda import GuardaLocal
+    pasta, blocos = tmp_path / 'ep', [{'ordem': 1}, {'ordem': 2}]
+    (pasta / 'imagens').mkdir(parents=True)
+
+    def entrega(*a, **k):
+        out = {}
+        for n in (1, 2):
+            out[n] = pasta / 'imagens' / f'b{n:02d}.png'
+            out[n].write_bytes(b'png')
+        return {'imagens': out, 'falhas': [], 'lote': 'batches/1'}
+    monkeypatch.setattr(midia, 'gerar_imagens_lote', entrega)
+
+    def sem_saldo(con, op_id, arq, b):
+        if b['ordem'] == 2:
+            raise lc.SaldoFornecedorEsgotado('HTTP 402')
+        return {'ok': True}
+    guarda = GuardaLocal('EP-0099', tmp_path / 'g')
+    with pytest.raises(lc.SaldoFornecedorEsgotado):
+        producao._imagens_em_lote(con, 'EP-0099', blocos, 'x', pasta / 'imagens', guarda, pasta, sem_saldo, {})
+    nova = tmp_path / 'outra_maquina'
+    assert guarda.baixar(nova) == ['lote/b01.png', 'lote/b02.png']
+    monkeypatch.undo()
+    _lote_pago(con)
+    r = midia.gerar_imagens_lote(con, 'EP-0099', blocos, 'x', nova / 'imagens',
+                                 get=lambda n: pytest.fail('já estava guardado'))
+    assert sorted(r['imagens']) == [1, 2]

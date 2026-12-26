@@ -48,7 +48,7 @@ def main():
     if args.refazer_imagens:
         from tronqueira.estados import mudar_estado
         blocos = [int(x) for x in args.refazer_imagens.split(',') if x.strip()]
-        GuardaRelease(ep).apagar([f'imagens/b{b:02d}.png' for b in blocos])
+        GuardaRelease(ep).apagar([f'{d}/b{b:02d}.png' for d in ('imagens', 'lote') for b in blocos])
         mudar_estado(con, ep, 'MIDIA', f'imagens reprovadas na conferência humana: {blocos}')
         print('refazendo imagens', blocos, flush=True)
     try:
