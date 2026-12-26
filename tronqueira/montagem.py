@@ -150,13 +150,17 @@ def origem_da_imagem(blocos: list) -> dict:
 TRILHAS = RAIZ / 'assets' / 'trilhas'
 
 
+def semente_da_trilha(rot: dict) -> int:
+    import hashlib
+    return int(hashlib.sha1((rot.get('titulo_de_trabalho') or '').encode()).hexdigest(), 16)
+
+
 def trilhas_por_ato(rot: dict) -> dict:
     """{ato: arquivo da trilha}. O clima vem da escaleta (atos[].trilha); sem ele, mistério, suspense e melancolia.
     Dentro do clima, a faixa varia de episódio para episódio (escolha estável pelo título)."""
-    import hashlib
     cat = json.loads((RAIZ / 'data' / 'catalogo_trilhas.json').read_text(encoding='utf-8'))
     climas = {str(a.get('ato')): a.get('trilha') for a in (rot.get('escaleta') or {}).get('atos') or []}
-    semente = int(hashlib.sha1((rot.get('titulo_de_trabalho') or '').encode()).hexdigest(), 16)
+    semente = semente_da_trilha(rot)
     out = {}
     for ato in {b.get('ato', 1) for b in rot['blocos']}:
         clima = climas.get(str(ato))
@@ -172,10 +176,11 @@ def _palavras(audio) -> list:
     return json.loads(p.read_text(encoding='utf-8')) if p.exists() else None
 
 
-def cenas_do_roteiro(rot: dict, imagens: dict, audios: dict) -> tuple:
+def cenas_do_roteiro(rot: dict, imagens: dict, audios: dict, cues: list = None, **opcoes_cues) -> tuple:
     """imagens: {ordem do bloco que tem imagem própria: caminho}; audios: {ordem: caminho}.
     Bloco que continua a cena do anterior usa a mesma imagem, com o recorte de detalhe (tela.recorte) e o movimento
-    trocado se repetir o do anterior. Devolve (cenas, sons_faltando)."""
+    trocado se repetir o do anterior. Devolve (cenas, sons_faltando).
+    cues: folha de trilha opcional (tronqueira/cues.py). A produção não passa: vale a faixa do ato."""
     cenas, faltando = [], set()
     origem = origem_da_imagem(rot['blocos'])
     trilhas = trilhas_por_ato(rot) if TRILHAS.exists() else {}
@@ -203,6 +208,13 @@ def cenas_do_roteiro(rot: dict, imagens: dict, audios: dict) -> tuple:
                       'palavras': _palavras(audios[b['ordem']]),
                       'trilha': trilhas.get(b.get('ato', 1)),
                       'ambiente': amb, 'efeito': efe})
+    if cues is not None:
+        from .cues import resolver
+        r = resolver(rot, cues, trilhas, **opcoes_cues)
+        for b, c in zip(rot['blocos'], cenas):
+            c.update({'trilha': r['cenas'][b['ordem']]['trilha'], 'silencio': r['cenas'][b['ordem']]['silencio']})
+        for aviso in r['avisos']:
+            print(f'folha de trilha: {aviso}', flush=True)
     return cenas, sorted(faltando)
 
 

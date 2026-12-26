@@ -21,6 +21,7 @@ from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[1]
 REGISTRO = RAIZ / 'data' / 'licencas_ativos.json'
+CANDIDATAS = RAIZ / 'data' / 'trilhas_candidatas.json'      # faixas sem direito provado: fora da biblioteca
 CC0 = 'http://creativecommons.org/publicdomain/zero/1.0/'
 PASTAS = {'sons': RAIZ / 'assets' / 'sons', 'trilhas': RAIZ / 'assets' / 'trilhas'}
 
@@ -86,11 +87,15 @@ def verificar(registro: dict | None = None) -> list[str]:
     if registro is None:
         registro = json.loads(REGISTRO.read_text(encoding='utf-8')) if REGISTRO.exists() else {}
     cred = creditos()
+    cand = json.loads(CANDIDATAS.read_text(encoding='utf-8')) if CANDIDATAS.exists() else {}
+    bloqueados = {c[k] for c in cand.values() for k in ('sha256', 'original_sha256') if c.get(k)}
     erros = []
     presentes = set()
     for p in arquivos():
         rel = p.relative_to(RAIZ).as_posix()
         presentes.add(rel)
+        if bloqueados and _sha256(p) in bloqueados:
+            erros.append(f'{rel}: é uma trilha candidata, sem direito provado (data/trilhas_candidatas.json)')
         c = cred.get(rel)
         if not c:
             erros.append(f'{rel}: sem crédito em CREDITOS.json')

@@ -358,6 +358,8 @@ def _faixa_de_ambiente(cenas: list, tl: dict, destino: Path, tmp: Path):
 def _faixa_de_trilha(cenas: list, tl: dict, destino: Path, tmp: Path, trilha_unica=None) -> bool:
     """Trilha contínua: cenas seguidas com a mesma trilha formam um trecho que toca sem recomeçar; na troca de trilha
     (em geral na virada de ato) há fusão de 3 s. Entra e sai em fade. Devolve False se nenhuma cena tem trilha."""
+    if any('silencio' in c for c in cenas) and not trilha_unica:      # veio de uma folha de trilha
+        return _faixa_com_silencio(cenas, tl, destino, tmp)
     escolhas = [str(trilha_unica) if trilha_unica else (str(c['trilha']) if c.get('trilha') else None) for c in cenas]
     if not any(escolhas):
         return False
@@ -388,6 +390,46 @@ def _faixa_de_trilha(cenas: list, tl: dict, destino: Path, tmp: Path, trilha_uni
     total = tl['total_s']
     _run(['ffmpeg', '-y', '-v', 'error', '-i', str(atual), '-af',
           f"afade=t=in:d=2,afade=t=out:st={max(0, total - 4):.3f}:d=4", '-t', f'{total:.3f}', '-c:a', 'pcm_s16le', str(destino)])
+    return True
+
+
+def _faixa_com_silencio(cenas: list, tl: dict, destino: Path, tmp: Path) -> bool:
+    """Trilha da folha (cues.py). Entre músicas, a mesma fusão de 3 s da regra atual. Junto de um silêncio, a música sai
+    e entra em fade do lado de fora: o trecho em silêncio é zero do começo ao fim (na regra atual, a fusão entra 3 s
+    nele). Depois de um silêncio, a mesma faixa volta de onde parou."""
+    sr, fusao = 48000, round(FUSAO_TRILHA_S * 48000)
+    grupos = []                                   # [trilha ou None, começo, fim], em amostras
+    for c, t in zip(cenas, tl['cenas']):
+        e, ini = str(c['trilha']) if c.get('trilha') and not c.get('silencio') else None, round(t['inicio'] * sr)
+        fim = round((t['inicio'] + t['duracao_s']) * sr)
+        if grupos and grupos[-1][0] == e:
+            grupos[-1][2] = fim
+        else:
+            grupos.append([e, ini, fim])
+    entradas, filtros, tocado = [], [], {}
+    passagem = lambda i: min(fusao, (grupos[i][2] - grupos[i][1]) // 2)      # cena curta: passagem mais curta
+    for i, (e, ini, fim) in enumerate(grupos):
+        if not e:
+            continue
+        dur, segue = fim - ini, i + 1 < len(grupos) and grupos[i + 1][0]
+        # no começo e no fim do vídeo só vale o fade geral, como na regra atual
+        entra, sai = passagem(i) if i else 0, passagem(i + 1) if segue else passagem(i) if i + 1 < len(grupos) else 0
+        total = dur + (sai if segue else 0)
+        off, k = tocado.get(e, 0), len(filtros)
+        tocado[e] = off + dur
+        entradas += ['-stream_loop', '-1', '-i', e]
+        filtros.append(f'[{k}:a]aresample={sr},aformat=channel_layouts=stereo,atrim=start_sample={off}:end_sample={off + total},'
+                       'asetpts=PTS-STARTPTS,'
+                       + (f'afade=t=in:ss=0:ns={entra}:curve=tri,' if entra else '')
+                       + (f'afade=t=out:ss={total - sai}:ns={sai}:curve=tri,' if sai else '')
+                       + f'adelay={ini}S:all=1[g{k}]')
+    if not filtros:
+        return False
+    n, fim_s = len(filtros), tl['total_s']
+    mix = ''.join(f'[g{k}]' for k in range(n)) + f'amix=inputs={n}:duration=longest:normalize=0,' if n > 1 else '[g0]'
+    _run(['ffmpeg', '-y', '-v', 'error', *entradas, '-filter_complex',
+          f"{';'.join(filtros)};{mix}apad,afade=t=in:d=2,afade=t=out:st={max(0, fim_s - 4):.3f}:d=4[a]", '-map', '[a]',
+          '-t', f'{fim_s:.3f}', '-c:a', 'pcm_s16le', str(destino)])
     return True
 
 
