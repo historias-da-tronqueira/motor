@@ -28,7 +28,7 @@ from .estados import mudar_estado
 from .execucao import avaliar_execucao, pessoas_reais, protege_menor
 from .portao_fontes import FICCAO, autores_da_pauta, avaliar, carregar_claims, descricao_fontes
 from .roteiro import (ABERTURA_FIXA, AVISO_APOIO, FECHAMENTO_FIXO, _chamar, _erros_por_ato, _renumerar,
-                      checar_estrutura, montar_dossie, palavras, palavras_do_ato, saida_do_ato, pedido_ato)
+                      checar_estrutura, contar_como_versao, montar_dossie, palavras, palavras_do_ato, saida_do_ato, pedido_ato)
 from .db import agora
 
 REVISOR = 'gemini-3.5-flash-lite'
@@ -57,7 +57,10 @@ SISTEMA = (
     'data) ou como ensinamento da religião algo que nenhuma afirmação citada sustenta. Cena, clima, diálogo, '
     'sentimento e ambientação são livres e não entram. Em ficção, nunca marque "sem_fonte". Se nada estiver errado, '
     'devolva "fatos": []. Compare a trama com os episódios anteriores e diga se ela repete a mesma trama (mesmo conflito, '
-    'mesma motivação e mesmo desfecho), não só o mesmo tema. Responda somente com JSON no formato pedido.')
+    'mesma motivação e mesmo desfecho), não só o mesmo tema. Bloco com "contar_como_versao": true cita um mito que tem '
+    'versões diferentes: uma frase curta como "há quem conte assim" ou "nas casas se diz" é obrigatória ali. Não tire '
+    'nota nem peça para cortar essa frase; se ela esfriar a cena, peça que fique mais curta e que a ação venha logo '
+    'depois. Responda somente com JSON no formato pedido.')
 FORMATO = {'notas': {c: 'inteiro de 1 a 5' for c in CRITERIOS},
            'problemas': [{'bloco': 'número do bloco', 'criterio': 'um dos critérios', 'o_que': 'o problema',
                           'como_corrigir': 'a correção, em uma frase'}],
@@ -109,6 +112,13 @@ def anteriores(con, ep, limite=60) -> list:
     return out
 
 
+def _contestada(bloco, claims) -> bool:
+    """O bloco cita afirmação contestada, que o portão de fontes (R3) obriga a contar como versão. Sem este aviso o
+    revisor descontava ritmo da frase obrigatória e mandava cortar: a reescrita caía no portão e a pauta travava
+    (EP-0038, 26/12/2026)."""
+    return any((claims or {}).get(c, {}).get('status') == 'disputed' for c in bloco.get('fontes') or [])
+
+
 def pedido(rot, prev, claims=None) -> str:
     resumo_prev = [{'episode_id': p['episode_id'], 'titulo': p['rot'].get('titulo_de_trabalho'),
                     'gancho': (p['rot'].get('escaleta') or {}).get('gancho_frio'),
@@ -125,7 +135,8 @@ def pedido(rot, prev, claims=None) -> str:
                                                'narracao': b.get('narracao'), 'imagem': (b.get('tela') or {}).get('imagem'),
                                                'legenda': (b.get('tela') or {}).get('legenda'),
                                                'afirmacoes': [claims[c]['proposition'] for c in b.get('fontes') or []
-                                                              if claims and c in claims]}
+                                                              if claims and c in claims],
+                                               **({'contar_como_versao': True} if _contestada(b, claims) else {})}
                                               for b in rot['blocos']]},
                        'episodios_anteriores': resumo_prev}, ensure_ascii=False)
 
@@ -266,9 +277,14 @@ def _reescrever(con, ep, pauta, rot, versao, minutos, erros, chamar):
     for correcao in range(CORRECOES_DE_PORTAO + 1):
         novos = _renumerar(atos)
         novo_rot = {**rot, 'blocos': novos}
-        portao = avaliar(novo_rot, claims, autores_da_pauta(con, pauta))
-        erros_portoes = (checar_estrutura(novos, minutos) + portao['erros'] +
-                         avaliar_execucao(novos, pessoas_reais(con, pauta), protege_menor=protege_menor(con, pauta)))
+
+        def _portoes():
+            p = avaliar(novo_rot, claims, autores_da_pauta(con, pauta))
+            return p, (checar_estrutura(novos, minutos) + p['erros'] +
+                       avaliar_execucao(novos, pessoas_reais(con, pauta), protege_menor=protege_menor(con, pauta)))
+        portao, erros_portoes = _portoes()
+        if contar_como_versao(novos, erros_portoes):      # conserto sem modelo, antes de pagar outra reescrita
+            portao, erros_portoes = _portoes()
         if not erros_portoes or correcao == CORRECOES_DE_PORTAO:
             break
         for a, errs in sorted(_erros_por_ato(erros_portoes, novos, minutos).items()):
