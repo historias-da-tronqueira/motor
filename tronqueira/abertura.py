@@ -124,10 +124,11 @@ def filtro(partes: list, imagem, cx: float, cy: float, total: float, tamanho: tu
         return None
     w, h = tamanho
     marca = max(1, round(fim * fps)) if n < len(partes) else max(1, round(total * fps))
+    # range=tv: clipe em faixa completa de cor sairia yuvj420p e o portão do vertical recusaria o corte
     # tpad: se faltar um quadro na conta do fps, repete o último em vez de encurtar o bloco
     f = (f"[1:v]setpts=(PTS-STARTPTS)*{lento:.5f},fps={fps},scale={w}:{h}:force_original_aspect_ratio=increase:"
-         f"flags=lanczos,crop={w}:{h},unsharp=5:5:0.4:5:5:0.0,tpad=stop_mode=clone:stop_duration=1,"
-         f"trim=end_frame={marca},setpts=PTS-STARTPTS,setsar=1,format=yuv420p")
+         f"flags=lanczos:out_range=tv,crop={w}:{h},unsharp=5:5:0.4:5:5:0.0,tpad=stop_mode=clone:stop_duration=1,"
+         f"trim=end_frame={marca},setpts=PTS-STARTPTS,setsar=1,format=yuv420p,setparams=range=tv")
     if n == len(partes):
         return f + '[q]'
     d = marca / fps

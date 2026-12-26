@@ -24,7 +24,7 @@ def arte(tmp_path_factory):
     img.save(p / 'pintura.png')
     abertura.quadro_inicial(p / 'pintura.png', 0.68, p / 'q.jpg', (720, 1280))
     _ff('-loop', 1, '-i', p / 'q.jpg', '-t', 8, '-vf', "zoompan=z='1+0.0015*on':d=1:s=720x1280:fps=24,format=yuv420p",
-        '-preset', 'ultrafast', p / 'clipe.mp4')
+        '-preset', 'ultrafast', '-color_range', 'pc', p / 'clipe.mp4')      # faixa completa, como sai de um JPEG
     _ff('-f', 'lavfi', '-i', 'color=c=black:s=320x180:d=12', '-f', 'lavfi', '-i', 'sine=f=200:d=12', '-af',
         'loudnorm=I=-14:TP=-1.5:LRA=11', '-ar', 48000, '-shortest', '-pix_fmt', 'yuv420p', p / 'longo.mp4')
     _ff('-f', 'lavfi', '-i', 'sine=f=300:d=10', '-ar', 24000, '-ac', 1, p / 'a.wav')
@@ -80,6 +80,10 @@ def test_filtro_tem_os_quadros_exatos_do_bloco(arte, tmp_path, dur):
     n = subprocess.check_output(['ffprobe', '-v', 'error', '-count_frames', '-select_streams', 'v', '-show_entries',
                                  'stream=nb_read_frames', '-of', 'csv=p=0', str(tmp_path / 'f.mp4')], text=True)
     assert abs(int(n.strip().strip(',')) - round(dur * 30)) <= 1
+    cor = json.loads(subprocess.check_output(['ffprobe', '-v', 'error', '-select_streams', 'v', '-show_streams', '-of', 'json',
+                                              str(tmp_path / 'f.mp4')]))['streams'][0]
+    # o clipe do teste está em faixa completa de cor: no ffmpeg do Actions o corte saía yuvj420p e era recusado
+    assert cor['pix_fmt'] == 'yuv420p' and cor.get('color_range') != 'pc'
 
 
 def test_montar_usa_o_clipe_e_com_defeito_sai_como_antes(arte, tmp_path, monkeypatch):
