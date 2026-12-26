@@ -184,12 +184,29 @@ def sem_cortes_extras(con) -> list:
 
 RETOMAR_DIAS = 12          # passa da virada do mês, quando o teto mensal do fornecedor zera
 RETOMAR_FALHAS = 3         # episódio que falhou nas imagens mais vezes que isto espera decisão
+SEM_SALDO = 'SaldoFornecedorEsgotado'
+TENTA_SALDO = timedelta(hours=12)      # sem crédito, uma retomada de teste a cada 12 h: para na 1ª chamada e não custa nada
+
+
+def sem_saldo(con, agora: datetime) -> bool:
+    """A última parada por crédito esgotado foi há pouco e nada andou depois dela. Abrir pauta nova pagaria o roteiro a um
+    fornecedor para parar no outro (EP-0038, 26/12/2026)."""
+    try:
+        r = con.execute("SELECT id, at FROM episode_events WHERE to_state = 'FALHA' AND reason LIKE ? ORDER BY id DESC LIMIT 1",
+                        (SEM_SALDO + '%',)).fetchone()
+        if not r or con.execute("SELECT 1 FROM episode_events WHERE id > ? AND to_state IN ('RENDER','VALIDADO') LIMIT 1",
+                                (r[0],)).fetchone():
+            return False
+    except sqlite3.OperationalError:          # banco sem as tabelas ou sem as colunas (testes antigos)
+        return False
+    quando = datetime.fromisoformat(r[1])
+    return agora - (quando if quando.tzinfo else quando.replace(tzinfo=timezone.utc)) < TENTA_SALDO
 
 
 def _da_para_retomar(con, ep: str, motivo: str) -> bool:
     """Falta de imagem e texto de embalagem se resolvem retomando. Roteiro reprovado só volta se as regras de hoje já o
     aprovam sem pagar nada (25/12/2026: quatro roteiros pagos pararam por detalhe de forma)."""
-    if motivo.startswith(('faltaram imagens', 'embalagem (texto)')):
+    if motivo.startswith(('faltaram imagens', 'embalagem (texto)', SEM_SALDO)):
         return True
     if not motivo.startswith('roteiro reprovado'):
         return False
@@ -217,7 +234,8 @@ def para_retomar(con, agora: datetime) -> str | None:
                 "SELECT reason FROM episode_events WHERE episode_id = ? AND to_state = 'FALHA' ORDER BY id", (ep,))]
             if estado == 'FALHA' and not (falhas and _da_para_retomar(con, ep, falhas[-1])):
                 continue
-            if len(falhas) < RETOMAR_FALHAS:
+            # saldo do fornecedor não é defeito do episódio: não gasta as tentativas dele
+            if len([f for f in falhas if not f.startswith(SEM_SALDO)]) < RETOMAR_FALHAS:
                 return ep
     except sqlite3.OperationalError:          # banco sem as tabelas (testes antigos)
         pass
@@ -229,7 +247,7 @@ def ritmo_duplo(agora: datetime) -> bool:
 
 
 def decidir(con, calendario: list, fila: list, agora: datetime, producao_ocupada: bool) -> dict:
-    acoes = []
+    acoes, falta_saldo = [], False
     pendentes = validados_sem_data(con, calendario)
     a_frente = estoque(con, calendario, agora)
     if pendentes:
@@ -240,6 +258,8 @@ def decidir(con, calendario: list, fila: list, agora: datetime, producao_ocupada
     feitas = producoes_hoje(con, agora)
     if producao_ocupada:
         acoes.append({'acao': 'esperar', 'motivo': 'já há tarefa do estado rodando ou na fila'})
+    elif falta_saldo := sem_saldo(con, agora):
+        acoes.append({'acao': 'sem_saldo', 'motivo': 'crédito do fornecedor esgotado: nada novo até a próxima tentativa'})
     elif retomar := para_retomar(con, agora):
         acoes.append({'acao': 'retomar', 'episodio': retomar})
     elif feitas >= MAX_PRODUCOES_DIA:
@@ -250,7 +270,7 @@ def decidir(con, calendario: list, fila: list, agora: datetime, producao_ocupada
                      {'acao': 'sem_pauta', 'motivo': 'nenhuma pauta com parecer sobrando'})
     else:
         acoes.append({'acao': 'nada', 'motivo': f'estoque em dia ({ESTOQUE} ou mais longos à frente)'})
-    if not producao_ocupada and not any(a['acao'] in ('produzir', 'retomar') for a in acoes):
+    if not producao_ocupada and not falta_saldo and not any(a['acao'] in ('produzir', 'retomar') for a in acoes):
         faltam = sem_cortes_extras(con)
         if faltam:
             # gira a escolha a cada execução: um episódio que falhe não trava os outros
