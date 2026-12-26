@@ -9,6 +9,8 @@ A voz seca de cada bloco é achada dentro da gravação do ato por correlação 
 publicada. O ganho final é um só por episódio (o loudnorm da produção daria um a cada versão e mudaria a voz).
 
     piloto_trilha.py montar --midia PASTA --saida PASTA     PASTA/EP-0029/{roteiro.json,voz/ato1.wav,video_1080p.*}
+    piloto_trilha.py diagnosticar --midia PASTA --saida PASTA     o que máquina mede; não é escuta
+    piloto_trilha.py cultural --saida PASTA                       páginas curtas: nível e cenas sensíveis
     piloto_trilha.py apurar --saida PASTA resposta1.json resposta2.json
 
 montar grava medidas.json, clipes/, chave.json (qual versão é qual, por revisor) e uma página de escuta por revisor.
@@ -190,13 +192,13 @@ def montar(midia: Path, saida: Path):
         pagina(plano, chave[r], r, saida)
 
 
-def pagina(plano: dict, ordem: dict, revisor: str, saida: Path):
+def pagina(plano: dict, ordem: dict, revisor: str, saida: Path, so=None, nome='Teste cego da trilha'):
     """Uma página por revisor, sozinha num arquivo. Nada nela diz qual versão é qual."""
     b64 = lambda f: base64.b64encode((saida / 'clipes' / f).read_bytes()).decode()
     itens = [{'id': c['id'], 'cena': c['intencao_da_cena'], 'nivel': c in plano['cenas_de_nivel'], 'video': b64(f"{c['id']}.mp4"),
-              'audios': [b64(f"{c['id']}_{v}.m4a") for v in ordem[c['id']]]} for c in plano['cenas_de_nivel'] + plano['cenas']]
+              'audios': [b64(f"{c['id']}_{v}.m4a") for v in ordem[c['id']]]} for c in plano['cenas_de_nivel'] + plano['cenas'] if so is None or c['id'] in so]
     html = MODELO.read_text(encoding='utf-8').replace('__REVISOR__', revisor).replace('__ITENS__', json.dumps(itens, ensure_ascii=False))
-    (saida / f'Teste cego da trilha - revisor {revisor[1]}.html').write_text(html, encoding='utf-8')
+    (saida / f'{nome} - revisor {revisor[1]}.html').write_text(html, encoding='utf-8')
 
 
 def sortear(plano: dict) -> dict:
@@ -204,6 +206,29 @@ def sortear(plano: dict) -> dict:
     rnd = random.SystemRandom()
     return {**{c['id']: rnd.sample(list(plano['niveis']), 3) for c in plano['cenas_de_nivel']},
             **{c['id']: rnd.sample(VERSOES, 3) for c in plano['cenas']}}
+
+
+def diagnosticar(midia: Path, saida: Path) -> dict:
+    """O que dá para medir sem ouvido: a voz continua reconhecível em cada versão (Whisper contra o roteiro), pico, e a
+    música que sobra onde a folha manda silêncio. Não diz se a música combina, emociona ou respeita: isso é escuta."""
+    import difflib
+    from tronqueira import alinhamento
+    plano, medidas = (json.loads(f.read_text(encoding='utf-8')) for f in (PLANO, saida / 'medidas.json'))
+    n, out = alinhamento.normalizar, {}
+    for c in plano['cenas_de_nivel'] + plano['cenas']:
+        rot = json.loads((midia / c['episodio'] / 'roteiro.json').read_text(encoding='utf-8'))
+        i = next(i for i, b in enumerate(rot['blocos']) if b['ordem'] == c['foco'])
+        foco = [w for w in map(n, rot['blocos'][i]['narracao'].split()) if w]
+        out[c['id']] = {'intencao': c['intencao_da_cena'], 'narracao': rot['blocos'][i]['narracao'], 'versoes': {}}
+        for v, faixa in medidas['cenas'][c['id']]['faixas'].items():
+            arq = saida / 'clipes' / f"{c['id']}_{v}.m4a"
+            dito = [w for w in (n(p) for p, _, _ in alinhamento.transcrever(arq)) if w]
+            casa = sum(m.size for m in difflib.SequenceMatcher(None, foco, dito, autojunk=False).get_matching_blocks())
+            out[c['id']]['versoes'][v] = {'faixa': faixa, 'palavras_reconhecidas': round(casa / len(foco), 3), 'pico_db': _lufs(arq, pico=True)['pico'],
+                                          'voz_menos_musica_lu': medidas['cenas'][c['id']]['voz_menos_musica_lu'].get(v)}
+        print(c['id'], {v: x['palavras_reconhecidas'] for v, x in out[c['id']]['versoes'].items()}, flush=True)
+    (saida / 'diagnostico.json').write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding='utf-8')
+    return out
 
 
 # ---------------- apuração ----------------
@@ -261,13 +286,20 @@ def apurar(plano: dict, chave: dict, respostas: list) -> dict:
 
 if __name__ == '__main__':
     p = argparse.ArgumentParser()
-    p.add_argument('acao', choices=['montar', 'apurar'])
+    p.add_argument('acao', choices=['montar', 'diagnosticar', 'cultural', 'apurar'])
     p.add_argument('respostas', nargs='*')
     p.add_argument('--midia', type=Path)
     p.add_argument('--saida', type=Path, required=True)
     a = p.parse_args()
     if a.acao == 'montar':
         montar(a.midia, a.saida)
+    elif a.acao == 'diagnosticar':
+        diagnosticar(a.midia, a.saida)
+    elif a.acao == 'cultural':      # só o que máquina não decide: o nível e as cenas sensíveis, com a chave já sorteada
+        pl, ch = (json.loads(f.read_text(encoding='utf-8')) for f in (PLANO, a.saida / 'chave.json'))
+        so = {c['id'] for c in pl['cenas_de_nivel']} | {c['id'] for c in pl['cenas'] if c['sensivel']}
+        for r in ch:
+            pagina(pl, ch[r], r, a.saida, so, 'Escuta cultural da trilha')
     else:
         ler = lambda f: json.loads(Path(f).read_text(encoding='utf-8'))
         args = ler(PLANO), ler(a.saida / 'chave.json'), [ler(f) for f in a.respostas]
