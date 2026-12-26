@@ -10,15 +10,15 @@ spec.loader.exec_module(am)
 
 
 def _itens():
-    return [{'episodio': 'EP-0011', 'n': 3, 'titulo': 'A #shorts', 'dia': '2026-12-12', 'hora': '12:00', 'youtube': 'no_canal'},
-            {'episodio': 'EP-0011', 'n': 4, 'titulo': 'B #shorts', 'dia': '2026-12-12', 'hora': '18:00', 'youtube': 'metricool',
+    return [{'episodio': 'EP-0011', 'n': 3, 'titulo': 'A #shorts', 'dia': '2026-12-10', 'hora': '12:00', 'youtube': 'no_canal'},
+            {'episodio': 'EP-0011', 'n': 4, 'titulo': 'B #shorts', 'dia': '2026-12-10', 'hora': '18:00', 'youtube': 'metricool',
              'youtube_metricool_id': None},
             {'episodio': 'EP-0012', 'n': 1, 'titulo': 'C #shorts', 'dia': '2026-12-15', 'hora': '12:00', 'youtube': 'metricool',
              'youtube_metricool_id': None}]
 
 
 def test_janela_de_tres_dias_com_horario_das_redes_e_youtube_pendente():
-    j = am.janela(_itens(), date(2026, 12, 12))
+    j = am.janela(_itens(), date(2026, 12, 10))
     assert [(i['n'], i['hora_redes'], i['precisa_youtube']) for i in j] == [(3, '12:05', False), (4, '18:05', True)]
     assert j[1]['titulo_sem_shorts'] == 'B'
 
@@ -26,7 +26,7 @@ def test_janela_de_tres_dias_com_horario_das_redes_e_youtube_pendente():
 def test_marcar_nao_duplica_youtube():
     itens = _itens()
     am.marcar(itens, 'EP-0011', 4, '999')
-    assert am.janela(itens, date(2026, 12, 12))[1]['precisa_youtube'] is False
+    assert am.janela(itens, date(2026, 12, 10))[1]['precisa_youtube'] is False
     am.marcar(itens, 'EP-0011', 4, '999')          # repetir o mesmo id é inofensivo
     with pytest.raises(SystemExit):
         am.marcar(itens, 'EP-0011', 4, '1000')     # outro id para o mesmo corte: duplicaria

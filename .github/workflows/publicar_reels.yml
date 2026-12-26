@@ -57,7 +57,8 @@ jobs:
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
-        run: python3 scripts/publicar_shorts.py --simular
+        # com o banco: sem os IDs conhecidos, um Short que a lista do canal omite volta ao plano como se faltasse (EP-0016, 25/12)
+        run: python3 scripts/publicar_shorts.py --simular --banco estado/tronqueira.db
       - name: Conferir ou publicar
         id: pub
         run: |
@@ -80,6 +81,9 @@ jobs:
         if: always() && steps.pub.outputs.publicou == 'sim'
         run: |
           bash scripts/estado.sh gravar estado/tronqueira.db || echo "estado não gravado (outro escritor): a conta continua sendo a guarda"
+          # plano que a fila do TikTok e do Threads lê (scripts/fila_redes.py)
+          python3 scripts/guardar_plano.py agenda_shorts.json data/plano_shorts.json || echo "plano não gravado; fica o anterior"
           cd "${DADOS_DIR:-.}"
           git add docs/registros/distribuicao.md
+          if [ -f data/plano_shorts.json ]; then git add data/plano_shorts.json; fi
           git diff --cached --quiet || { git commit -m "Distribuição: Reels publicados pelo motor"; git pull --rebase -q; git push; }
