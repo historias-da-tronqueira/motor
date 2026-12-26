@@ -26,7 +26,7 @@ function linha(ops,sel,f){const d=el('div',null,'l');ops.forEach(([v,x])=>{const
 function tela(){parar();const m=$('#m');m.replaceChildren();scrollTo(0,0);$('#v').disabled=k<0;$('#p').style.visibility=k>=ITENS.length?'hidden':'visible';
  if(k<0){m.append(el('h1','Teste cego da trilha'),el('p','Você vai ver a mesma cena com três sons diferentes. A imagem e a voz são iguais; só a música muda. Uma das versões pode não ter música.'),
   el('p','Ouça as 3 primeiras cenas no alto-falante do celular. Da quarta em diante, use fone se puder.'),
-  el('p','São '+ITENS.length+' cenas, uns 35 minutos. Pode parar e voltar: neste navegador as respostas ficam guardadas. Não combine respostas com o outro revisor.','s'));return}
+  el('p','São '+ITENS.length+' cenas, uns '+Math.round(ITENS.length*2.3)+' minutos. Pode parar e voltar: neste navegador as respostas ficam guardadas. Não combine respostas com o outro revisor.','s'));return}
  if(k>=ITENS.length)return fim(m);
  const it=ITENS[k],r=R[it.id]=R[it.id]||{};ver=1;
  m.append(el('p','Cena '+(k+1)+' de '+ITENS.length+(it.nivel?' · volume da música':''),'s'),el('h1',it.cena));
