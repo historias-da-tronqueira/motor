@@ -11,19 +11,24 @@ Estados de cada rede:
 - atrasado: passou a hora e a folga e continua PENDING;
 - falhou: qualquer outro status (ERROR, FAILED...) ou PUBLISHED sem ID nem URL;
 - sumiu: está no registro da distribuição (docs/registros/distribuicao.md) mas o Metricool não devolveu;
+- cancelado: tirado da fila do vidIQ antes de sair;
 - duplicado: o mesmo título saiu (ou vai sair) mais de uma vez na mesma rede no mesmo dia.
 
 O episódio e o corte vêm do registro da distribuição, pelo ID do Metricool, e não do texto do post.
 
 Instagram e Facebook saem pelo Windsor desde 07/12/2026, sem post no Metricool. Para eles, `conciliar_agenda` compara
 a agenda dos cortes (data/agenda_shorts_manual.json) com o que a leitura das redes mostra no ar, pelo título no começo
-da legenda. Assim aparece também o corte que ninguém chegou a publicar, que não tem linha no registro."""
+da legenda. Assim aparece também o corte que ninguém chegou a publicar, que não tem linha no registro.
+
+TikTok e Threads saem pelo vidIQ desde 14/12/2026: `conciliar_vidiq` grava o recibo deles na mesma tabela."""
 from __future__ import annotations
 
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
+from . import cotas
 
 FUSO = ZoneInfo('America/Sao_Paulo')
 ATRASO_TOLERADO = timedelta(minutes=30)
@@ -132,10 +137,51 @@ def conciliar(posts: list, agora: datetime, distribuicao: dict | None = None, de
     return recibos
 
 
+def estado(r: dict, agora: datetime | None = None) -> str:
+    """Estado do recibo na linguagem de tronqueira.cotas. Calculado, não gravado: o banco não muda de forma."""
+    if r['situacao'] == 'cancelado':
+        return 'CANCELLED'
+    if r['situacao'] == 'sumiu':
+        return cotas.UNKNOWN
+    if r.get('status') == 'windsor':
+        return {'entregue': cotas.DELIVERED, 'pendente': cotas.QUEUED}.get(r['situacao'], cotas.UNKNOWN)
+    quando = datetime.fromisoformat(r['agendado_para']) if r.get('agendado_para') else None
+    return cotas.classificar(r.get('status'), r.get('detalhe'), r.get('id_nativo'), r.get('url'), quando, agora)
+
+
+def conciliar_vidiq(destinos: list, plano: list, agora: datetime) -> list:
+    """Um recibo por destino do vidiq_social_post_list. O corte vem do título inteiro no começo da legenda."""
+    from . import fila_redes
+    recibos = []
+    for d in destinos:
+        if d.get('status') == 'draft' or not d.get('publicationId'):
+            continue
+        rede = (d.get('platform') or '').lower()
+        texto = d.get('scheduledFor') or d.get('completedAt')
+        quando = datetime.fromisoformat(texto.replace('Z', '+00:00')).astimezone(FUSO) if texto else None
+        st = d.get('status')
+        status = ('PUBLISHED' if st == 'completed' else 'CANCELLED' if st in fila_redes.SEM_POST else
+                  'PENDING' if st in ('scheduled', 'submitted', 'inProgress') else 'ERROR')
+        detalhe = ' '.join(x for x in (d.get('failureCode'), d.get('failureReason')) if x) or None
+        if status == 'ERROR' and st != 'failed':
+            detalhe = detalhe or f'estado {st} no vidIQ: conferir na rede'
+        cortes = fila_redes.corte_do_texto(d.get('text'), plano)
+        ep, n = cortes[0] if len(cortes) == 1 else (None, None)
+        recibos.append({'metricool_id': f"vidiq:{d['publicationId']}", 'rede': rede,
+                        'agendado_para': quando.isoformat() if quando else None,
+                        'situacao': 'cancelado' if status == 'CANCELLED' else
+                        situacao(status, d.get('platformPostId'), d.get('postUrl'), quando, agora),
+                        'status': status, 'detalhe': detalhe, 'id_nativo': d.get('platformPostId'),
+                        'url': d.get('postUrl'), 'episodio': ep, 'corte': f'corte_{n}' if n else None,
+                        'titulo': titulo_do_post(d.get('text'))})
+    _marcar_duplicados(recibos)
+    return recibos
+
+
 def _marcar_duplicados(recibos: list):
     grupos = {}
     for r in recibos:
-        if r.get('titulo') and r['agendado_para'] and r['situacao'] != 'falhou':
+        if r.get('titulo') and r['agendado_para'] and r['situacao'] not in ('falhou', 'cancelado'):
             grupos.setdefault((r['rede'], r['titulo'], r['agendado_para'][:10]), []).append(r)
     for (rede, _, _), rs in grupos.items():
         if len({r['metricool_id'] for r in rs}) > 1:
@@ -241,7 +287,12 @@ def resumo(recibos: list) -> str:
     for r in problemas(recibos):
         quem = f"{r['episodio']} {r['corte']}" if r['episodio'] else f"post {r['metricool_id']}"
         tipo = 'DUPLICADO' if r.get('duplicado_de') else r['situacao'].upper()
+        if r['situacao'] == 'falhou' and estado(r) == cotas.QUOTA_BLOCKED:
+            tipo = 'SEM COTA'
         extra = f"mesmo título do post {r['duplicado_de']}" if r.get('duplicado_de') else (r['detalhe'] or r['status'])
+        if tipo == 'SEM COTA' and r['agendado_para']:
+            volta = cotas.virada(r['agendado_para'][:7])
+            extra = f'a cota do mês acabou; volta em {volta:%d/%m/%Y}; não reagendar por esta via antes disso'
         linhas.append(f"PROBLEMA {tipo}: {r['rede']} {quem} às {r['agendado_para']} ({extra})")
     return '\n'.join(linhas) or 'nenhum post no período'
 

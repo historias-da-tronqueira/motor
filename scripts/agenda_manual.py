@@ -28,6 +28,7 @@ AGENDA = RAIZ / 'data' / 'agenda_shorts_manual.json'
 sys.path.insert(0, str(RAIZ))
 from tronqueira.config import repo_dados  # noqa: E402
 HORAS = ('12:00', '18:00')
+YOUTUBE_NO_MOTOR = '2026-12-12'      # deste dia em diante o YouTube é do motor: pelo Metricool sairia em dobro
 
 
 def carregar(arq: Path = AGENDA) -> list:
@@ -53,7 +54,8 @@ def janela(itens: list, hoje: date, dias: int = 3) -> list:
         if hoje <= d <= fim:
             saida.append({**i, 'hora_redes': _mais5(i['hora']),
                           'titulo_sem_shorts': i['titulo'].replace(' #shorts', '').strip(),
-                          'precisa_youtube': i.get('youtube') == 'metricool' and not i.get('youtube_metricool_id')})
+                          'precisa_youtube': i['dia'] < YOUTUBE_NO_MOTOR and i.get('youtube') == 'metricool'
+                                             and not i.get('youtube_metricool_id')})
     return saida
 
 
