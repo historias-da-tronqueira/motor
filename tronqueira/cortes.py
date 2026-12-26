@@ -21,7 +21,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import modelos, quadros, render
+from . import abertura, modelos, quadros, render
 from .roteiro import _chamar
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -318,12 +318,37 @@ def _filtro_vertical(mov: str, dur: float, variante: str, centro_x=None) -> str:
             f"[b]{frente}[frente];[fundo][frente]overlay=0:{Y_IMAGEM},format=yuv420p")
 
 
+def _render_plano(entrada: list, filtro: str, saida: list, dur: float, destino: Path) -> None:
+    render._run(['ffmpeg', '-y', '-v', 'error', *entrada, '-filter_complex', filtro, *saida, '-t', f'{dur:.3f}',
+                 '-r', str(render.FPS), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'veryfast', '-crf', '20',
+                 '-an', str(destino)])
+
+
+def _abrir_com_clipe(ab: dict, cena: dict, partes: list, dur: float, destino: Path) -> dict:
+    """Os primeiros segundos do corte com a pintura animada (abertura.py). Qualquer defeito devolve usada=False, e o
+    bloco é montado como sempre: a abertura é enfeite e nunca segura o Short."""
+    try:
+        cx = cena['centro_x'] if cena.get('centro_x') is not None else 0.5
+        q = abertura.conferir(ab['arquivo'], cena['image'], ab['centro_x'] if ab.get('centro_x') is not None else cx)
+        if not q['ok']:
+            return {'usada': False, 'motivo': '; '.join(q['erros'])}
+        f = abertura.filtro(partes, cena['image'], cx, cena.get('centro_y') or 0.36, dur, (W, H), render.FPS, q['duracao_s'],
+                            ab.get('ate'))
+        if not f:
+            return {'usada': False, 'motivo': 'o clipe acaba antes da primeira pausa da fala'}
+        _render_plano(['-i', str(cena['image']), '-i', str(ab['arquivo'])], f, ['-map', '[q]'], dur, destino)
+        return {'usada': True, 'segundos': round(abertura.encaixar(partes, q['duracao_s'], ab.get('ate'))[1], 2)}
+    except Exception as e:   # noqa: BLE001
+        return {'usada': False, 'motivo': f'{type(e).__name__}: {str(e)[:200]}'}
+
+
 def montar(cenas: list, tl: dict, video_longo: Path, corte: dict, destino: Path, variante='vivo') -> dict:
     """corte: {'i': índice da primeira cena, 'j': índice da última, 'capa': [...]}."""
     i, j = corte['i'], corte['j']
     t0 = tl['cenas'][i]['inicio']
     t1 = tl['cenas'][j]['inicio'] + tl['cenas'][j]['duracao_s']
     total = t1 - t0
+    animada = None                 # só existe quando o corte veio com um clipe de abertura
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         clipes = []
@@ -340,9 +365,10 @@ def montar(cenas: list, tl: dict, video_longo: Path, corte: dict, destino: Path,
             else:
                 entrada = ['-loop', '1', '-i', str(c['image'])]
                 filtro, saida = _filtro_vertical(c.get('movement', 'zoom_in'), dur, variante, c.get('centro_x')), []
-            render._run(['ffmpeg', '-y', '-v', 'error', *entrada, '-filter_complex', filtro, *saida, '-t', f'{dur:.3f}',
-                         '-r', str(render.FPS), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'veryfast', '-crf', '20',
-                         '-an', str(v)])
+            if k == i and variante == 'vivo' and corte.get('abertura'):
+                animada = _abrir_com_clipe(corte['abertura'], c, partes, dur, v)
+            if not (k == i and animada and animada['usada']):
+                _render_plano(entrada, filtro, saida, dur, v)
             clipes.append((v, dur))
         video = tmp / 'video.mp4'
         render._fundir_imagens(clipes, [tl['cenas'][k]['duracao_s'] for k in range(i, j + 1)], video, tmp,
@@ -359,7 +385,7 @@ def montar(cenas: list, tl: dict, video_longo: Path, corte: dict, destino: Path,
                      '-movflags', '+faststart', str(destino)])
     q = validar_vertical(destino, total, palavras)
     return {'ok': q['ok'], 'erros': q['erros'], 'lufs': q['lufs'], 'legenda_palavras': len(palavras),
-            'arquivo': destino.name, 'duracao_s': round(total, 1)}
+            'arquivo': destino.name, 'duracao_s': round(total, 1), **({'abertura': animada} if animada else {})}
 
 
 # ---------------- portão técnico do vertical (auditoria S07-11, S07-15, S08-18, S06-07) ----------------

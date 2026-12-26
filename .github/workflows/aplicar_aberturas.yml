@@ -1,0 +1,49 @@
+name: Aplicar aberturas animadas
+# 26/12/2026: remonta o Short que tem clipe de abertura aprovado (data/aberturas.json) e troca o arquivo no release.
+# Não publica, não chama API paga e não mexe em Short que já está no YouTube. Só disparo manual.
+on:
+  workflow_dispatch:
+    inputs:
+      episodio: {description: "EP-XXXX (vazio = todos os aprovados)", required: false, default: ""}
+      simular: {description: "sim = só mostra o que seria remontado", default: "nao"}
+permissions:
+  contents: read
+concurrency:
+  # o mesmo grupo do publicador: o corte nunca é trocado enquanto está sendo enviado
+  group: publicacao-youtube
+  cancel-in-progress: false
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  aplicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: ./.github/actions/dados
+        if: env.TRONQUEIRA_REPO_DADOS != github.repository
+        with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_TOKEN }}"}
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - run: pip install -q pillow numpy requests faster-whisper
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: whisper-small-v1
+      - name: Baixar o estado (só leitura)
+        run: bash scripts/estado.sh baixar estado/tronqueira.db
+      - name: Remontar com a abertura
+        env:
+          GH_TOKEN: ${{ secrets.DADOS_TOKEN || secrets.GITHUB_TOKEN }}
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          EPISODIO: ${{ inputs.episodio }}
+          SIMULAR: ${{ inputs.simular }}
+        run: |
+          args=()
+          if [ -n "$EPISODIO" ]; then
+            case "$EPISODIO" in EP-[0-9][0-9][0-9][0-9]) args+=(--episodio "$EPISODIO") ;; *) echo "episódio inválido"; exit 1 ;; esac
+          fi
+          if [ "$SIMULAR" = "sim" ] || [ "$SIMULAR" = "true" ]; then args+=(--simular); fi
+          python3 scripts/aplicar_aberturas.py --banco estado/tronqueira.db --pasta aberturas_tmp "${args[@]}"
