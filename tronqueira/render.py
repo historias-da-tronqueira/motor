@@ -406,7 +406,9 @@ def _faixa_com_silencio(cenas: list, tl: dict, destino: Path, tmp: Path) -> bool
             grupos[-1][2] = fim
         else:
             grupos.append([e, ini, fim])
-    entradas, filtros, tocado = [], [], {}
+    # Cada trecho vira um arquivo do tamanho do vídeo, e só depois são somados. Numa chamada só, o ffmpeg do servidor
+    # (Ubuntu 26.04) errava às vezes o som depois que a primeira música acabava dentro do amix (26/12/2026).
+    trechos, tocado, total = [], {}, round(tl['total_s'] * sr)
     passagem = lambda i: min(fusao, (grupos[i][2] - grupos[i][1]) // 2)      # cena curta: passagem mais curta
     for i, (e, ini, fim) in enumerate(grupos):
         if not e:
@@ -414,22 +416,24 @@ def _faixa_com_silencio(cenas: list, tl: dict, destino: Path, tmp: Path) -> bool
         dur, segue = fim - ini, i + 1 < len(grupos) and grupos[i + 1][0]
         # no começo e no fim do vídeo só vale o fade geral, como na regra atual
         entra, sai = passagem(i) if i else 0, passagem(i + 1) if segue else passagem(i) if i + 1 < len(grupos) else 0
-        total = dur + (sai if segue else 0)
-        off, k = tocado.get(e, 0), len(filtros)
+        n = dur + (sai if segue else 0)
+        off = tocado.get(e, 0)
         tocado[e] = off + dur
-        entradas += ['-stream_loop', '-1', '-i', e]
-        filtros.append(f'[{k}:a]aresample={sr},aformat=channel_layouts=stereo,atrim=start_sample={off}:end_sample={off + total},'
-                       'asetpts=PTS-STARTPTS,'
-                       + (f'afade=t=in:ss=0:ns={entra}:curve=tri,' if entra else '')
-                       + (f'afade=t=out:ss={total - sai}:ns={sai}:curve=tri,' if sai else '')
-                       + f'adelay={ini}S:all=1[g{k}]')
-    if not filtros:
+        trechos.append(tmp / f'folha_{i:02d}.wav')
+        filtro = (f'aresample={sr},aformat=channel_layouts=stereo,atrim=start_sample={off}:end_sample={off + n},asetpts=PTS-STARTPTS'
+                  + (f',afade=t=in:ss=0:ns={entra}:curve=tri' if entra else '')
+                  + (f',afade=t=out:ss={n - sai}:ns={sai}:curve=tri' if sai else '')
+                  + (f',adelay={ini}S:all=1' if ini else '') + f',apad=whole_len={total}')
+        _run(['ffmpeg', '-y', '-v', 'error', '-stream_loop', '-1', '-i', e, '-af', filtro, '-c:a', 'pcm_s16le', str(trechos[-1])])
+    if not trechos:
         return False
-    n, fim_s = len(filtros), tl['total_s']
-    mix = ''.join(f'[g{k}]' for k in range(n)) + f'amix=inputs={n}:duration=longest:normalize=0,' if n > 1 else '[g0]'
-    _run(['ffmpeg', '-y', '-v', 'error', *entradas, '-filter_complex',
-          f"{';'.join(filtros)};{mix}apad,afade=t=in:d=2,afade=t=out:st={max(0, fim_s - 4):.3f}:d=4[a]", '-map', '[a]',
-          '-t', f'{fim_s:.3f}', '-c:a', 'pcm_s16le', str(destino)])
+    soma = tmp / 'folha_soma.wav'
+    if len(trechos) > 1:
+        _run(['ffmpeg', '-y', '-v', 'error', *[x for a in trechos for x in ('-i', str(a))], '-filter_complex',
+              f'amix=inputs={len(trechos)}:duration=longest:normalize=0[a]', '-map', '[a]', '-c:a', 'pcm_s16le', str(soma)])
+    _run(['ffmpeg', '-y', '-v', 'error', '-i', str(soma if len(trechos) > 1 else trechos[0]), '-af',
+          f"afade=t=in:d=2,afade=t=out:st={max(0, tl['total_s'] - 4):.3f}:d=4", '-t', f"{tl['total_s']:.3f}",
+          '-c:a', 'pcm_s16le', str(destino)])
     return True
 
 

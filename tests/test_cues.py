@@ -148,6 +148,12 @@ def test_troca_de_musica_soa_como_a_regra_atual(tmp_path):
 
 
 @FF
+def test_a_mesma_folha_da_sempre_o_mesmo_audio(tmp_path):
+    # 26/12/2026: numa chamada só, o ffmpeg do servidor errava 1 em cada 4 vezes depois do fim da primeira música
+    assert len({_faixa(tmp_path, [A, B], [9, 8]).tobytes() for _ in range(6)}) == 1
+
+
+@FF
 def test_cena_curta_entre_silencios_nao_vaza_e_tudo_em_silencio_dispensa_trilha(tmp_path):
     x = _faixa(tmp_path, [S, A, S, A, B, S], [4, 1, 4, 4, 1, 4])
     assert [_pico(x, *j) for j in ((0, 4), (5, 9), (14, 18))] == [0, 0, 0] and _pico(x, 4, 5) > 0
