@@ -7,6 +7,12 @@ Só apaga um vídeo quando tudo isto vale, conferido na hora pela API do canal:
 O original público nunca é tocado. Com --simular, só mostra o que faria.
 
     remover_copias.py ID [ID ...] [--simular]
+
+Cópia que já estreou (autorização do titular em 26/12/2026) exige o par explícito, com o original:
+
+    remover_copias.py --publicas COPIA=ORIGINAL [COPIA=ORIGINAL ...] [--simular]
+
+Só apaga se os dois forem do canal e públicos, com a mesma chave ou o mesmo título, e o original for mais antigo.
 """
 import argparse
 import sys
@@ -41,11 +47,61 @@ def motivo_para_nao_apagar(v: dict, todos: list, agora: datetime) -> str | None:
     return 'não há original público com a mesma chave ou o mesmo título'
 
 
+def motivo_para_nao_apagar_publica(copia: dict | None, original: dict | None, canal: str) -> str | None:
+    """None quando `copia` é repetição pública de `original`, que fica no ar; senão, o motivo para não apagar."""
+    if not copia or not original:
+        return 'cópia ou original não encontrado'
+    if copia['id'] == original['id']:
+        return 'cópia e original são o mesmo vídeo'
+    for nome, v in (('cópia', copia), ('original', original)):
+        if v['snippet'].get('channelId') != canal:
+            return f'{nome} não é do canal'
+        if v['status'].get('privacyStatus') != 'public':
+            return f"{nome} está {v['status'].get('privacyStatus')}, não público"
+    chave = shorts.chave_de_tags(copia['snippet'].get('tags'))
+    if not (chave and shorts.chave_de_tags(original['snippet'].get('tags')) == chave) \
+            and copia['snippet']['title'] != original['snippet']['title']:
+        return 'chave e título diferentes'
+    if original['snippet']['publishedAt'] >= copia['snippet']['publishedAt']:
+        return 'o original indicado não é o mais antigo'
+    return None
+
+
+def remover_publicas(pares: list, simular: bool) -> bool:
+    """Lê cópia e original direto pelo id (a lista de envios omite vídeos). Devolve True se algum par não foi apagado."""
+    import requests
+    tk = youtube.token_do_canal()
+    canal = youtube.get(f'{youtube.API}/channels', {'part': 'id', 'mine': 'true'}, tk)['items'][0]['id']
+    falhou = False
+    for par in pares:
+        ids = par.split('=')
+        r = youtube.get(f'{youtube.API}/videos', {'part': 'snippet,status', 'id': ','.join(ids)}, tk) if len(ids) == 2 else {}
+        por_id = {v['id']: v for v in r.get('items', [])}
+        motivo = ('use COPIA=ORIGINAL' if len(ids) != 2 else
+                  motivo_para_nao_apagar_publica(por_id.get(ids[0]), por_id.get(ids[1]), canal))
+        if motivo:
+            print(f'{par}: NÃO apagado ({motivo})')
+            falhou = True
+            continue
+        nome = f"{ids[0]} '{por_id[ids[0]]['snippet']['title']}' (original {ids[1]} fica)"
+        if simular:
+            print(f'{nome}: seria apagado')
+            continue
+        r = requests.delete(f'{youtube.API}/videos', params={'id': ids[0]}, headers={'Authorization': f'Bearer {tk}'},
+                            timeout=60)
+        print(f'{nome}: ' + ('APAGADO' if r.status_code == 204 else f'falha {r.status_code} {r.text[:300]}'))
+        falhou = falhou or r.status_code != 204
+    return falhou
+
+
 def main():
     a = argparse.ArgumentParser()
     a.add_argument('ids', nargs='+')
     a.add_argument('--simular', action='store_true')
+    a.add_argument('--publicas', action='store_true', help='cópias já públicas, em pares COPIA=ORIGINAL')
     args = a.parse_args()
+    if args.publicas:
+        sys.exit(1 if remover_publicas(args.ids, args.simular) else 0)
     import requests
     from publicar_shorts import envios_do_canal
     tk = youtube.token_do_canal()
