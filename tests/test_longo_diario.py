@@ -4,10 +4,18 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
+import pytest
+
 RAIZ = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('longo_diario', RAIZ / 'scripts' / 'longo_diario.py')
 ld = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ld)
+
+@pytest.fixture(autouse=True)
+def _sem_filme(monkeypatch):
+    """Estes testes são da fila comum; o filme tem os dele em test_filmes.py."""
+    monkeypatch.setattr(ld.filmes, 'da_vez', lambda con, agora: None)
+
 
 MANHA = datetime(2026, 12, 11, 11, 13, tzinfo=timezone.utc)       # 08h13 em Brasília
 TARDE = datetime(2026, 12, 11, 17, 13, tzinfo=timezone.utc)       # 14h13
