@@ -107,13 +107,14 @@ class Envio:
         return identificador(r) or 'sem id na resposta'
 
     def reel_facebook(self, url, legenda, cfg=None, http=None):
-        r = acao('facebook_organic', CONTA_FB, 'create_reel', {'video_url': url, 'description': legenda},
+        r = acao('facebook_organic', CONTA_FB, 'create_reel',
+                 {'video_url': url, 'description': legenda, 'is_ai_generated': True},
                  self.chave, self.http)
         return identificador(r) or 'sem id na resposta'
 
     def video_facebook(self, url, titulo, descricao, agendar_em: int | None = None):
         from datetime import datetime, timezone
-        params = {'video_url': url, 'title': titulo, 'description': descricao}
+        params = {'video_url': url, 'title': titulo, 'description': descricao, 'is_ai_generated': True}
         if agendar_em:
             params['scheduled_publish_time'] = datetime.fromtimestamp(agendar_em, timezone.utc).strftime(
                 '%Y-%m-%dT%H:%M:%SZ')

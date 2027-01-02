@@ -42,6 +42,10 @@ ATRASO_REDES = timedelta(minutes=7)        # 12:00 do YouTube -> 12:07 nas redes
 JANELA = timedelta(hours=6)
 REDES = ('ig', 'fb')
 MAX_TENTATIVAS = 3
+INVISIVEIS = RAIZ / 'data' / 'facebook_invisiveis.json'
+RECUPERAR_POR_DIA = 2
+RECUPERAR_HORAS = range(9, 23)             # de Brasília
+RECUPERAR_FOLGA = timedelta(hours=2, minutes=30)     # entre qualquer post do Facebook e uma recuperação
 CONVITE = 'A história completa está no canal Histórias da Tronqueira (link no perfil).'
 
 
@@ -204,9 +208,17 @@ def _registrar(con, ep, chave, q, status, id_externo=None, erro=None):
     con.commit()
 
 
+def invisiveis(caminho=None) -> dict:
+    """data/facebook_invisiveis.json: o que o aplicativo em modo de desenvolvimento pôs na Página e o público não vê."""
+    try:
+        return json.loads(Path(caminho or INVISIVEIS).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+
+
 def ja_publicados(cfg: dict, http) -> dict:
     """{'ig': [legendas normalizadas], 'fb': [...]} das últimas publicações das contas (o que saiu por qualquer via)."""
-    tk = cfg['META_PAGE_TOKEN']
+    tk, ocultos = cfg['META_PAGE_TOKEN'], set(map(str, invisiveis().get('ids', [])))
     ig = meta._json(http.get(f"{meta.GRAPH}/{cfg['META_IG_ID']}/media", timeout=60,
                              params={'fields': 'id,caption,timestamp', 'limit': 100, 'access_token': tk}))
     fb = []
@@ -214,7 +226,7 @@ def ja_publicados(cfg: dict, http) -> dict:
         try:
             r = meta._json(http.get(f"{meta.GRAPH}/{cfg['META_PAGE_ID']}/{borda}", timeout=60,
                                     params={'fields': f'id,{campo}', 'limit': 100, 'access_token': tk}))
-            fb += [_norm(x.get(campo)) for x in r.get('data', [])]
+            fb += [_norm(x.get(campo)) for x in r.get('data', []) if str(x.get('id')) not in ocultos]
         except meta.ErroMeta:
             continue
     return {'ig': [_norm(x.get('caption')) for x in ig.get('data', [])], 'fb': fb}
@@ -357,13 +369,14 @@ def _story(con, it: dict, st, cfg: dict, http, envio, baixar, pasta: Path, confe
 
 def publicar(con, agenda: list, agora: datetime, cfg: dict, http=None, envio=meta, conferir=False,
              hashtags=hashtags_do_longo, baixar=baixar_corte, registro=None, ler_conta=True, reserva=None,
-             stories=True, candidatos=None) -> list:
+             stories=True, candidatos=None, por_rede=None) -> list:
     """[(episodio, item, status)] do que foi feito (ou seria feito, com conferir=True).
 
     reserva: segunda via (Windsor) usada só quando a primeira falha num post. Antes de usá-la, a conta é lida de novo,
     para não repetir um post que a primeira via chegou a publicar apesar do erro.
     stories: cada Reel que este publicador põe no Instagram é repetido nos stories logo depois (pedido do titular
     em 15/12). Só vale para o envio direto pela Meta, que sabe fazer story.
+    por_rede: via própria de uma rede ({'fb': Windsor}). Nela não há reserva: a outra via publicaria sem ninguém ver.
     candidatos: cortes atrasados que podem ocupar a vaga que ficar livre (ver escolher_reposicao)."""
     http = meta._http(http)
     stories = stories and hasattr(envio, 'story_instagram') and not getattr(envio, 'usa_url', False)
@@ -409,7 +422,7 @@ def publicar(con, agenda: list, agora: datetime, cfg: dict, http=None, envio=met
             if ep not in tags:
                 tags[ep] = hashtags(ep)
             texto = legenda(it, tags[ep])
-            ident = _enviar(envio, rede, it, texto, cfg, http, baixar, pasta)
+            ident = _enviar((por_rede or {}).get(rede, envio), rede, it, texto, cfg, http, baixar, pasta)
             _registrar(con, ep, chave, q, 'ok', id_externo=str(ident))
             publicados.setdefault(rede, []).append(_norm(texto))
             feitos.append((ep, chave, f'ok {ident}'))
@@ -417,7 +430,7 @@ def publicar(con, agenda: list, agora: datetime, cfg: dict, http=None, envio=met
                 stories_pendentes.append((it, _estado(con, ep, f"ig_story_{it['n']}")))
         except Exception as e:   # noqa: BLE001  uma rede com erro não segura a outra
             erro = f'{type(e).__name__}: {e}'
-            if reserva is not None and texto is not None:
+            if reserva is not None and texto is not None and rede not in (por_rede or {}):
                 try:
                     if ler_conta and ja_saiu(ja_publicados(cfg, http), rede, it):
                         _registrar(con, ep, chave, q, 'ok', id_externo='publicado apesar do erro (conferido na conta)')
@@ -443,8 +456,42 @@ def publicar(con, agenda: list, agora: datetime, cfg: dict, http=None, envio=met
             print('vaga livre, entra reposição: ' + '; '.join(
                 f"{i['episodio']} corte {i['n']} ({', '.join(i['redes'])})" for i in extra))
             feitos += publicar(con, extra, agora, cfg, http, envio=envio, conferir=conferir, hashtags=hashtags,
-                               baixar=baixar, registro=registro, ler_conta=ler_conta, reserva=reserva, stories=stories)
+                               baixar=baixar, registro=registro, ler_conta=ler_conta, reserva=reserva, stories=stories,
+                               por_rede=por_rede)
     return feitos
+
+
+def recuperar_facebook(con, lista: list, agora: datetime, via, publicados: list, hashtags=hashtags_do_longo,
+                       conferir=False) -> list:
+    """Põe de novo na Página, por uma via que o público vê, um corte que só existia invisível. Até 2 por dia, das 9h às
+    23h de Brasília, com folga do último post do Facebook. `publicados` já vem sem os invisíveis."""
+    if agora.astimezone(BRT).hour not in RECUPERAR_HORAS or not publicados:
+        return []
+    hoje = agora.astimezone(BRT).date()
+    ok = [(i, datetime.fromisoformat(e)) for i, e in con.execute(
+        "SELECT item, em FROM publicacoes_redes WHERE item LIKE 'fb_%' AND status IN ('ok', 'enviando', "
+        "'resultado_incerto') AND COALESCE(id_externo, '') NOT LIKE 'já publicado%'") if e]
+    if any(agora - e < RECUPERAR_FOLGA for _, e in ok):
+        return []
+    if sum(1 for i, e in ok if i.startswith('fb_recup_') and e.astimezone(BRT).date() == hoje) >= RECUPERAR_POR_DIA:
+        return []
+    for it in lista:
+        ep, chave = it['episodio'], f"fb_recup_{it['n']}"
+        st = _estado(con, ep, chave)
+        if it.get('republicado') or ja_saiu({'fb': publicados}, 'fb', it) \
+                or st and (st[0] != 'erro' or (st[1] or 0) >= MAX_TENTATIVAS):
+            continue
+        if conferir:
+            return [(ep, chave, 'sairia agora')]
+        _registrar(con, ep, chave, agora, 'enviando')
+        try:
+            ident = via.reel_facebook(url_do_corte(it), legenda(it, hashtags(ep)))
+        except Exception as e:   # noqa: BLE001
+            _registrar(con, ep, chave, agora, 'erro', erro=f'{type(e).__name__}: {e}'[:1000])
+            return [(ep, chave, f'erro: {type(e).__name__}: {e}')]
+        _registrar(con, ep, chave, agora, 'ok', id_externo=str(ident))
+        return [(ep, chave, f'ok {ident}')]
+    return []
 
 
 def _enviar(via, rede, it, texto, cfg, http, baixar, pasta):
@@ -454,7 +501,7 @@ def _enviar(via, rede, it, texto, cfg, http, baixar, pasta):
     return fn(arq, texto, cfg, http, **extra)
 
 
-def anotar(registro: Path, agora: datetime, feitos: list, via: str = 'Meta direto') -> None:
+def anotar(registro: Path, agora: datetime, feitos: list, via: str = 'Meta direto', via_facebook: str = '') -> None:
     linhas = []
     for ep, chave, st in feitos:
         if not st.startswith('ok '):
@@ -464,10 +511,17 @@ def anotar(registro: Path, agora: datetime, feitos: list, via: str = 'Meta diret
         if tipo == 'story':
             nome = 'instagram stories'
         linhas.append(f"| {agora.astimezone(BRT):%Y-%m-%d} | {agora.astimezone(BRT):%H:%M} | {ep} | corte_{n} | "
-                      f"{nome} ({via}, {st[3:]}) | publicador próprio do motor |")
+                      f"{nome} ({via_facebook or via if rede == 'fb' else via}, {st[3:]}) | publicador próprio do motor |")
     if linhas:
         with open(registro, 'a', encoding='utf-8') as f:
             f.write('\n'.join(linhas) + '\n')
+
+
+def via_do_facebook() -> str:
+    try:
+        return json.loads((RAIZ / 'data' / 'publicador_reels.json').read_text(encoding='utf-8')).get('facebook_via', '')
+    except (OSError, ValueError):
+        return ''
 
 
 def main():
@@ -517,10 +571,14 @@ def main():
     if envio is meta and os.environ.get('WINDSOR_API_KEY'):
         from tronqueira import windsor
         reserva = windsor.Envio()          # só entra se a Meta recusar um post
+    por_rede = {'fb': reserva} if reserva and via_do_facebook() == 'windsor' else None
+    if por_rede:
+        print('Facebook pelo Windsor (o aplicativo próprio publica sem o público ver)')
 
     def passada(quando_agora):
         return publicar(con, agenda, quando_agora, cfg, http, envio=envio, conferir=args.conferir, registro=args.registro,
-                        ler_conta=ler_conta, reserva=reserva, stories=not args.sem_stories, candidatos=agenda + sem_vaga)
+                        ler_conta=ler_conta, reserva=reserva, stories=not args.sem_stories, candidatos=agenda + sem_vaga,
+                        por_rede=por_rede)
     feitos = passada(agora)
     # primeiro o que já venceu; só espera quando não havia nada, para não deixar vencer a vaga anterior
     if not feitos and not args.conferir and not args.agora and (falta := falta_para_a_vaga(datetime.now(timezone.utc))):
@@ -528,12 +586,16 @@ def main():
         time.sleep(falta + 5)
         agora = datetime.now(timezone.utc)
         feitos = passada(agora)
+    if por_rede and not any(ch.startswith('fb_') for _, ch, _ in feitos):
+        feitos += recuperar_facebook(con, invisiveis().get('cortes', []), agora, reserva, ja_publicados(cfg, http)['fb'],
+                                     conferir=args.conferir)
     for f in feitos:
         print(*f)
     if not feitos:
         print('nada vencido agora')
     if args.registro and not args.conferir:
-        anotar(Path(args.registro), agora, feitos, 'Windsor API' if getattr(envio, 'usa_url', False) else 'Meta direto')
+        anotar(Path(args.registro), agora, feitos, 'Windsor API' if getattr(envio, 'usa_url', False) else 'Meta direto',
+               'Windsor API' if por_rede else '')
     return 1 if any(st.startswith('erro') for _, _, st in feitos) else 0
 
 
