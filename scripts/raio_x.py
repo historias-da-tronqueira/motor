@@ -174,6 +174,17 @@ def comentarios_facebook(env=os.environ, graph=_graph) -> dict:
     return saida
 
 
+def coletaneas(tk: str, get=youtube.get, caminho: Path = Path(__file__).resolve().parents[1] / 'docs' / 'maratonas.json') -> list:
+    """O que o YouTube guardou de cada maratona e coletânea: horário, processamento, duração e capa."""
+    ids = [m['youtube_video_id'] for m in json.loads(caminho.read_text(encoding='utf-8'))]
+    r = get(f'{youtube.API}/videos', {'part': 'snippet,status,contentDetails', 'id': ','.join(ids)}, tk)
+    return [{'id': v['id'], 'titulo': v['snippet']['title'], 'duracao': v['contentDetails'].get('duration'),
+             'estado': v['status'].get('uploadStatus'), 'privacidade': v['status'].get('privacyStatus'),
+             'publica_em': v['status'].get('publishAt'), 'sintetico': v['status'].get('containsSyntheticMedia'),
+             'capa': 'maxres' in (v['snippet'].get('thumbnails') or {}),
+             'descricao': v['snippet'].get('description', '')} for v in r.get('items', [])]
+
+
 def main():
     a = argparse.ArgumentParser()
     a.add_argument('--comentarios', action='store_true', help='lê só os comentários da Página do Facebook')
@@ -187,6 +198,10 @@ def main():
         return gravar({'em': hoje.isoformat(), 'comentarios_facebook': c}, f'Comentários do Facebook {hoje.isoformat()}')
     dados = {'em': hoje.isoformat(), 'meta': meta(),
              'youtube': {} if args.so_meta else ler(youtube.token_do_canal(), consultas(hoje, args.longos.split()))}
+    try:
+        dados['coletaneas'] = coletaneas(youtube.token_do_canal())
+    except Exception as e:   # noqa: BLE001
+        dados['coletaneas'] = {'erro': motivo(e)}
     falhas = [n for g in ('youtube', 'meta') for n, v in dados[g].items() if isinstance(v, dict) and 'erro' in v]
     total = len(dados['youtube']) + len(dados['meta'])
     print(f'{total - len(falhas)} de {total} consultas responderam; sem resposta: {", ".join(falhas) or "nenhuma"}')

@@ -67,3 +67,16 @@ def test_comentarios_do_facebook_le_textos_e_mostra_recusa():
     assert c['listas'] == {'posts': 2, 'video_reels': 1, 'videos': {'lidos': 0, 'erro': 'TimeoutError'}}
     assert por_id['1_a']['comentarios'][0]['message'] == 'Axé' and 'comentarios' not in por_id['1_b']
     assert por_id['7']['comentarios'] == {'erro': 'TimeoutError'}
+
+
+def test_coletaneas_mostram_horario_duracao_e_capa(tmp_path):
+    a = tmp_path / 'm.json'
+    a.write_text('[{"youtube_video_id": "v1"}]')
+    pedido = {}
+
+    def get(url, params, tk):
+        pedido.update(params)
+        return {'items': [{'id': 'v1', 'snippet': {'title': 'T', 'thumbnails': {'maxres': {}}}, 'contentDetails': {'duration': 'PT46M'},
+                           'status': {'privacyStatus': 'private', 'publishAt': '2027-01-03T22:00:00Z', 'uploadStatus': 'processed'}}]}
+    r = rx.coletaneas('tk', get, a)
+    assert pedido['id'] == 'v1' and r[0]['publica_em'] == '2027-01-03T22:00:00Z' and r[0]['capa'] and r[0]['estado'] == 'processed'
