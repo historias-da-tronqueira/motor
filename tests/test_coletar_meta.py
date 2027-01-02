@@ -73,3 +73,22 @@ def test_sem_permissao_de_metricas_nao_grava_so_curtidas_e_usa_a_reserva():
     rel = cm.coletar(con, CFG, http, AGORA, chave_windsor='k')
     assert rel['instagram']['via'] == rel['facebook']['via'] == 'windsor'
     assert _linhas(con)['m1'] == {'views': 99, 'tempo_medio_s': 12.0} and _linhas(con)['99_123'] == {'impressoes': 300}
+
+
+def test_facebook_sai_da_propria_pagina_sem_metricas_nem_windsor():
+    """01/01/2027: o token lê `views` e curtidas no vídeo da Página, mesmo com os Insights recusados."""
+    class ComViews(Http):
+        def get(self, url, params=None, timeout=0):
+            if url.endswith('/99/video_reels'):
+                assert 'views' in params['fields'] and 'likes' in params['fields']
+                base = {'created_time': '2026-12-20T15:00:00+0000'}
+                return R({'data': [
+                    {**base, 'id': 'v1', 'post_id': '123', 'description': 'Reel', 'views': 0,
+                     'likes': {'summary': {'total_count': 0}}},
+                    {**base, 'id': 'v2', 'post_id': '124', 'description': 'Longo\n\nCapítulos\n00:00', 'views': 72},
+                    {**base, 'id': 'v3', 'post_id': '125', 'description': 'sem número'}]})
+            return super().get(url, params, timeout)
+    con = sqlite3.connect(':memory:')
+    http = ComViews(recusa=tuple(cm.IG_METRICAS) + tuple(cm.FB_METRICAS))
+    assert cm.coletar(con, CFG, http, AGORA)['facebook'] == {'posts': 2, 'via': 'meta'}
+    assert _linhas(con) == {'99_123': {'views': 0, 'curtidas': 0}, '99_124': {'views': 72}}
