@@ -196,6 +196,9 @@ def sem_cortes_extras(con) -> list:
 
 
 RETOMAR_DIAS = 12          # passa da virada do mês, quando o teto mensal do fornecedor zera
+# 02/01/2027: a recarga do Gemini só vem com o salário, de 7 a 10/01. Com 12 dias, o EP-0038 (roteiro já pago, aberto em
+# 24/12) sairia da janela em 05/01 e seria abandonado. Falta de crédito não é defeito: espera mais.
+RETOMAR_DIAS_SEM_SALDO = 45
 RETOMAR_FALHAS = 3         # episódio que falhou nas imagens mais vezes que isto espera decisão
 SEM_SALDO = 'SaldoFornecedorEsgotado'
 TENTA_SALDO = timedelta(hours=12)      # sem crédito, uma retomada de teste a cada 12 h: para na 1ª chamada e não custa nada
@@ -238,13 +241,17 @@ def _da_para_retomar(con, ep: str, motivo: str) -> bool:
 def para_retomar(con, agora: datetime) -> str | None:
     """O episódio mais antigo que parou depois do roteiro pago: em MIDIA ou RENDER (a execução caiu), ou em FALHA por
     falta de imagem."""
-    desde = (agora.astimezone(timezone.utc) - timedelta(days=RETOMAR_DIAS)).strftime('%Y-%m-%d %H:%M:%S')
+    agora = agora.astimezone(timezone.utc)
+    desde, desde_sem_saldo = ((agora - timedelta(days=d)).strftime('%Y-%m-%d %H:%M:%S')
+                              for d in (RETOMAR_DIAS, RETOMAR_DIAS_SEM_SALDO))
     try:
-        linhas = con.execute("SELECT episode_id, state FROM episodes WHERE state IN ('MIDIA','RENDER','FALHA') "
-                             'AND created_at >= ? ORDER BY episode_id', (desde,)).fetchall()
-        for ep, estado in linhas:
+        linhas = con.execute("SELECT episode_id, state, created_at FROM episodes WHERE state IN ('MIDIA','RENDER','FALHA') "
+                             'AND created_at >= ? ORDER BY episode_id', (desde_sem_saldo,)).fetchall()
+        for ep, estado, criado in linhas:
             falhas = [r[0] or '' for r in con.execute(
                 "SELECT reason FROM episode_events WHERE episode_id = ? AND to_state = 'FALHA' ORDER BY id", (ep,))]
+            if criado < desde and not (estado == 'FALHA' and falhas and falhas[-1].startswith(SEM_SALDO)):
+                continue
             if estado == 'FALHA' and not (falhas and _da_para_retomar(con, ep, falhas[-1])):
                 continue
             # saldo do fornecedor não é defeito do episódio: não gasta as tentativas dele
