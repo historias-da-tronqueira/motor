@@ -232,8 +232,10 @@ def dia_brasilia(publicado_em: str) -> date:
     return (instante.astimezone(timezone.utc) + timedelta(hours=BRASILIA)).date()
 
 
-def dataset_redes(con, dias_desde: int = 7) -> list:
-    """Fotografia mais próxima de D+dias_desde de cada post das outras redes, com características do episódio."""
+def dataset_redes(con, dias_desde: int = 7, tolerancia_dias: int | None = None) -> list:
+    """Fotografia mais próxima de D+dias_desde de cada post das outras redes, com características do episódio.
+    Com tolerancia_dias, post sem fotografia nessa janela fica de fora: sem ela, um post lido só 30 dias depois entrava
+    na comparação como se fosse de 7 dias (ideia do PR GROWTH-01.1 do motor)."""
     preparar(con)
     melhores = {}
     for plat, pid, dia, pub, ep, corte, formato, dados in con.execute(
@@ -243,6 +245,8 @@ def dataset_redes(con, dias_desde: int = 7) -> list:
         idade = (date.fromisoformat(dia) - dia_brasilia(pub)).days
         chave = (plat, pid)
         dist = abs(idade - dias_desde)
+        if tolerancia_dias is not None and dist > tolerancia_dias:
+            continue
         if chave not in melhores or dist < melhores[chave][0]:
             melhores[chave] = (dist, {'plataforma': plat, 'post_id': pid, 'idade': idade, 'episodio': ep,
                                       'corte': corte, 'formato': formato, **json.loads(dados)})
@@ -351,7 +355,7 @@ def resumo(con) -> list:
         partes = [f'{k}: média {sum(v) / len(v):.2f} (n={len(v)}, P(melhor)={p[k]:.0%})'
                   for k, v in sorted(obs.items(), key=lambda kv: -p[kv[0]])]
         L.append(f'- {fator} × {rotulo}: ' + '; '.join(partes))
-    redes = dataset_redes(con)
+    redes = dataset_redes(con, tolerancia_dias=3)
     if redes:
         por = {}
         for r in redes:
