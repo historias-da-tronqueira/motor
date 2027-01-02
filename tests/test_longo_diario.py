@@ -277,6 +277,10 @@ def test_retomada_so_de_falha_por_imagem_recente_e_sem_insistir():
     assert ld.para_retomar(_banco_retomada([ep], [('EP-0019', 'FALHA', 'roteiro reprovado após 4 rodadas')]), agora) is None
     velho = ('EP-0019', 'FALHA', 'I18', '2026-12-01 07:06:25')
     assert ld.para_retomar(_banco_retomada([velho], [imagem]), agora) is None
+    # parado por falta de crédito espera até 45 dias: a recarga vem com o salário
+    credito = ('EP-0019', 'FALHA', 'SaldoFornecedorEsgotado: HTTP 402')
+    assert ld.para_retomar(_banco_retomada([velho], [credito] * 9), agora) == 'EP-0019'
+    assert ld.para_retomar(_banco_retomada([('EP-0019', 'FALHA', 'I18', '2026-11-01 07:06:25')], [credito]), agora) is None
 
 
 def test_retomar_dispara_a_producao_do_mesmo_episodio(monkeypatch):
