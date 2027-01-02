@@ -16,6 +16,7 @@ RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(RAIZ / 'scripts'))
 from tronqueira import pausa, youtube  # noqa: E402
+import coletanea  # noqa: E402
 from maratona import montar  # noqa: E402
 from publicar_longo import ja_no_canal  # noqa: E402
 
@@ -24,7 +25,7 @@ DADOS = RAIZ / 'data' / 'maratonas'
 
 
 def publicar(ma: str, quando: str, registro: Path = REGISTRO, yt=youtube, montar=montar, ja=ja_no_canal,
-             dados: Path = DADOS) -> dict:
+             dados: Path = DADOS, montar_cenas=coletanea.montar) -> dict:
     if not re.fullmatch(r'MA-\d{4}', ma) or not re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', quando):
         raise SystemExit('uso: publicar_maratona.py MA-0001 AAAA-MM-DDTHH:MM:SSZ')
     feitas = json.loads(registro.read_text(encoding='utf-8')) if registro.exists() else []
@@ -37,7 +38,10 @@ def publicar(ma: str, quando: str, registro: Path = REGISTRO, yt=youtube, montar
     vid = ja(yt.token_do_canal(), meta['titulo'])
     with tempfile.TemporaryDirectory() as tmp:
         if not vid:
-            montar(meta['episodios'], Path(tmp), Path(tmp) / 'baixados')
+            if meta.get('historias'):       # coletânea com as cenas; sem o campo, maratona de tela escura
+                montar_cenas(meta['historias'], Path(tmp), Path(tmp) / 'baixados')
+            else:
+                montar(meta['episodios'], Path(tmp), Path(tmp) / 'baixados')
             meta['descricao'] = meta['descricao'].replace(
                 '{capitulos}', (Path(tmp) / 'capitulos.txt').read_text(encoding='utf-8').strip())
             tk = yt.token_do_canal()        # a montagem leva uns 30 min; o token é renovado antes do envio

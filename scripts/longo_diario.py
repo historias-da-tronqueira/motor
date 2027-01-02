@@ -53,6 +53,15 @@ def datas_ocupadas(calendario: list) -> set:
     return {str(e.get('data'))[:10] for e in calendario if e.get('data')}
 
 
+def coletaneas(caminho: Path) -> list:
+    """Coletâneas marcadas para as 19h (22h UTC): ocupam o dia, como um episódio. A maratona das 21h não ocupa."""
+    try:
+        itens = json.loads(caminho.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return []
+    return [{'episodio': m['id'], 'data': m['publicar_em'][:10]} for m in itens if 'T22:00' in m.get('publicar_em', '')]
+
+
 def validados_sem_data(con, calendario: list) -> list:
     no_cal = {e['episodio'] for e in calendario}
     return [r[0] for r in con.execute("SELECT episode_id FROM episodes WHERE state='VALIDADO' ORDER BY episode_id")
@@ -330,6 +339,7 @@ def main():
     agora = datetime.fromisoformat(args.agora) if args.agora else datetime.now(timezone.utc)
     con = sqlite3.connect(args.banco)
     calendario = json.loads(Path(args.calendario).read_text(encoding='utf-8'))
+    calendario += coletaneas(Path(args.calendario).parent / 'maratonas.json')
     fila = json.loads(Path(args.fila).read_text(encoding='utf-8')).get('ordem', [])
     r = decidir(con, calendario, fila, agora, args.ocupada)
     from tronqueira import pausa
