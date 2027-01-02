@@ -94,7 +94,7 @@ def meta(env=os.environ, graph=_graph) -> dict:
         return {'erro': 'sem credencial da Meta'}
     pedidos = {'pagina': (pagina, 'name,followers_count,fan_count', {}),
                'instagram': (ig, 'username,followers_count,media_count', {}),
-               'ig_midias': (f'{ig}/media', 'id,timestamp,media_product_type,caption,like_count,comments_count,view_count', {'limit': 100}),
+               'ig_midias': (f'{ig}/media', 'id,timestamp,media_product_type,caption,like_count,comments_count', {'limit': 100}),
                'fb_videos': (f'{pagina}/videos', 'id,created_time,title,length,views,post_views,likes.summary(true).limit(0),comments.summary(true).limit(0)', {'limit': 50}),
                'fb_reels': (f'{pagina}/video_reels', 'id,created_time,description,length,views,post_views,likes.summary(true).limit(0)', {'limit': 100})}
     saida = {}
