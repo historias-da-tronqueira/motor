@@ -14,7 +14,7 @@ import json
 import shutil
 from pathlib import Path
 
-from . import cortes, direcao_arte, elenco, embalagem, folha, midia, modelos, revisao_corte, montagem, portao_fontes, publicacao, render, revisao, visao
+from . import convite, cortes, direcao_arte, elenco, embalagem, folha, midia, modelos, revisao_corte, montagem, portao_fontes, publicacao, render, revisao, visao
 from .estados import mudar_estado
 from .roteiro import gerar_roteiro, reaproveitar_roteiro
 
@@ -206,6 +206,9 @@ def produzir(con, ep: str, pasta: Path, guarda, minutos: int = 7, chamar=None, p
             rel['parou_em'] = 'revisão narrativa reprovou'
             return rel
         estado = 'REVISADO'
+    # só antes da primeira voz paga: em MIDIA ou depois, mexer na ordem dos blocos perderia o que já foi pago
+    if estado == 'REVISADO':
+        rel['etapas']['convite'] = convite.aplicar(con, ep)
     rot = _roteiro_aprovado(con, ep)
     (pasta / 'roteiro.json').write_text(json.dumps(rot, ensure_ascii=False, indent=1), encoding='utf-8')
     guarda.guardar(pasta, ['roteiro.json'])

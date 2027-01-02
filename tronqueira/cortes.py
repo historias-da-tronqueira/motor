@@ -21,7 +21,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import abertura, modelos, quadros, render
+from . import abertura, convite, modelos, quadros, render
 from .roteiro import _chamar
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -65,7 +65,7 @@ def blocos_com_tempo(rot: dict, tl: dict) -> list:
     return [{'bloco': b['ordem'], 'funcao': b.get('funcao'), 'inicio_s': round(c['inicio'], 1),
              'fim_s': round(c['inicio'] + c['duracao_s'], 1), 'duracao_s': round(c['duracao_s'], 1),
              'narracao': b['narracao']}
-            for b, c in zip(rot['blocos'], tl['cenas'], strict=True)]
+            for b, c in zip(rot['blocos'], tl['cenas'], strict=True) if not convite.da_casa(b)]
 
 
 def checar(cortes: list, rot: dict, tl: dict) -> list:
@@ -86,6 +86,8 @@ def checar(cortes: list, rot: dict, tl: dict) -> list:
             erros.append(f'corte {k}: {dur:.0f} s (de {minimo:.0f} a {maximo:.0f})')
         if rot['blocos'][i].get('funcao') == 'ritual':
             erros.append(f'corte {k}: não começa no ritual de abertura ("Acende a vela")')
+        if any(convite.da_casa(b) for b in rot['blocos'][i:j + 1]):
+            erros.append(f'corte {k}: passa por cima do pedido de inscrição ou de comentário')
         if any(not (j < a or i > b) for a, b in usados):
             erros.append(f'corte {k}: sobrepõe outro corte')
         usados.append((i, j))
@@ -173,7 +175,8 @@ def ajustar(c: dict, rot: dict, tl: dict) -> dict:
     minimo, maximo = janela_de(c)
     while dur(i, j) > maximo and j > i:
         j -= 1
-    while dur(i, j) < minimo and j + 1 < len(ordens) and dur(i, j + 1) <= maximo:
+    while (dur(i, j) < minimo and j + 1 < len(ordens) and not convite.da_casa(rot['blocos'][j + 1])
+           and dur(i, j + 1) <= maximo):
         j += 1
     return {**c, 'bloco_inicial': ordens[i], 'bloco_final': ordens[j]}
 
