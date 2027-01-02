@@ -26,6 +26,7 @@ com o painel do fornecedor (função reconciliar).
 import datetime
 import json
 from contextlib import contextmanager
+from . import filmes
 from .db import agora
 
 TETO_DIA_CENTAVOS = None    # sem teto diário desde 14/11/2026: o vídeo custa mais que os R$ 5 de antes
@@ -102,7 +103,8 @@ def checar_teto(con, estimativa: int, teto_dia=None, teto_mes=None, episodio=Non
     # lê os tetos na hora da chamada, para que um ajuste no módulo (ex.: o teto do piloto) valha de fato
     teto_dia = TETO_DIA_CENTAVOS if teto_dia is None else teto_dia
     teto_mes = TETO_MES_CENTAVOS if teto_mes is None else teto_mes
-    teto_video = TETO_VIDEO_EXCECOES.get(episodio, TETO_VIDEO_CENTAVOS) if teto_video is None else teto_video
+    if teto_video is None:
+        teto_video = TETO_VIDEO_EXCECOES.get(episodio) or (episodio and filmes.teto(con, episodio)) or TETO_VIDEO_CENTAVOS
     projeto = projeto_do_op(episodio or '')
     if projeto:
         if gasto_do_projeto(con, projeto) + estimativa > TETOS_PROJETO[projeto]:

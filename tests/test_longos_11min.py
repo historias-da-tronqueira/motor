@@ -15,6 +15,8 @@ def test_roteiro_escrito_mantem_a_duracao_com_que_nasceu():
     con = sqlite3.connect(':memory:')
     con.execute('CREATE TABLE script_versions (episode_id, version, body_json)')
     con.execute('INSERT INTO script_versions VALUES (?,1,?)', ('EP-0038', json.dumps({'minutos': 7})))
+    con.execute('CREATE TABLE episodes (episode_id, state, pauta_id)')
+    con.execute("INSERT INTO episodes VALUES ('EP-0039', 'PESQUISA', 'E31')")
     assert producao.minutos_do_episodio(con, 'EP-0038', 11) == 7
     assert producao.minutos_do_episodio(con, 'EP-0039', 11) == 11
 

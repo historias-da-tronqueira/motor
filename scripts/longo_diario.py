@@ -34,6 +34,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))     # rodado como script, só scripts/ está no caminho
+from tronqueira import filmes   # noqa: E402
 
 BRT = timezone(timedelta(hours=-3))
 HORA_ESTREIA = time(19, 0)
@@ -152,10 +153,11 @@ def proxima_pauta(con, fila: list, semente: str = '') -> str | None:
     usadas = {r[0] for r in con.execute('SELECT DISTINCT pauta_id FROM episodes')}
     com_parecer = {r[0] for r in con.execute('SELECT pauta_id FROM pauta_verdicts')}
     existentes = {r[0]: r[1] for r in con.execute('SELECT pauta_id, linha FROM topics')}
+    from tronqueira import series
+    usadas |= filmes.reservadas()      # só saem como filme
     for p in fila:          # prioridade manual do titular, se houver (data/fila_longos.json)
         if p in existentes and p in com_parecer and p not in usadas:
             return p
-    from tronqueira import series
     estados = {r[0]: r[1] for r in con.execute('SELECT pauta_id, state FROM episodes ORDER BY episode_id')}
     continua = series.proxima_parte(estados)     # série começada: a parte seguinte vem antes de pauta nova
     if continua in existentes and continua in com_parecer:
@@ -273,6 +275,8 @@ def decidir(con, calendario: list, fila: list, agora: datetime, producao_ocupada
         acoes.append({'acao': 'sem_saldo', 'motivo': 'crédito do fornecedor esgotado: nada novo até a próxima tentativa'})
     elif retomar := para_retomar(con, agora):
         acoes.append({'acao': 'retomar', 'episodio': retomar})
+    elif feitas < MAX_PRODUCOES_DIA and (filme := filmes.da_vez(con, agora)):
+        acoes.append({'acao': 'produzir', 'pauta': filme, 'filme': True})
     elif feitas >= MAX_PRODUCOES_DIA:
         acoes.append({'acao': 'nada', 'motivo': f'já houve {feitas} produções hoje (máximo {MAX_PRODUCOES_DIA})'})
     elif a_frente < ESTOQUE or ritmo_duplo(agora):

@@ -14,7 +14,7 @@ import json
 import shutil
 from pathlib import Path
 
-from . import convite, cortes, direcao_arte, elenco, embalagem, folha, midia, modelos, revisao_corte, montagem, portao_fontes, publicacao, render, revisao, visao
+from . import convite, cortes, direcao_arte, elenco, embalagem, filmes, folha, midia, modelos, revisao_corte, montagem, portao_fontes, publicacao, render, revisao, visao
 from .estados import mudar_estado
 from .roteiro import gerar_roteiro, reaproveitar_roteiro
 
@@ -57,7 +57,7 @@ def minutos_do_episodio(con, ep, minutos: int) -> int:
     """Duração com que o roteiro já escrito nasceu. Retomar um roteiro de 7 min com o alvo novo de 11 o reprovaria por
     tamanho e pagaria outro."""
     r = con.execute('SELECT body_json FROM script_versions WHERE episode_id = ? ORDER BY version DESC LIMIT 1', (ep,)).fetchone()
-    return (json.loads(r[0]).get('minutos') if r else None) or minutos
+    return (json.loads(r[0]).get('minutos') if r else None) or filmes.minutos(_estado(con, ep)[1]) or minutos
 
 
 def _falha(con, ep, rel, motivo):
@@ -514,7 +514,8 @@ def _embalar(con, ep, pauta_id, tradicao, rot, pasta, guarda, chamar, conferir, 
     if not thumbs:
         return {'ok': False, 'erros': ['nenhuma arte de thumbnail saiu']}
     tl = json.loads((pasta / 'video_1080p.timeline.json').read_text(encoding='utf-8'))
-    caps = embalagem.capitulos(rot, tl, emb.get('capitulos') or [])
+    filme = filmes.da_pauta(pauta_id)
+    caps = embalagem.capitulos(rot, tl, [c['nome'] for c in filme['capitulos']] if filme else emb.get('capitulos') or [])
     meta = {'titulo': emb['titulo'], 'titulos_alternativos': emb.get('titulos_alternativos'),
             'descricao': embalagem.descricao(emb, rot, caps, pauta.get('category')), 'tags': emb.get('tags'), 'thumbnails': thumbs,
             'capitulos': caps, 'legenda': 'legendas.srt', 'conteudo_sintetico': True, 'idioma': 'pt-BR',

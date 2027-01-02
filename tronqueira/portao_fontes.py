@@ -17,6 +17,8 @@ real, tom de aula sutil, fidelidade à premissa) vira aviso para o revisor narra
 import re
 import unicodedata
 
+from . import filmes
+
 FICCAO = {'Ficção com entidade', 'Ficção original'}
 LIMITE_PALAVRAS_OBRA_AUTORAL = 35
 
@@ -87,7 +89,7 @@ def sugerir_fonte(ref: str, claims: dict, pauta: str):
     alvo = _norm(re.sub(r'^[^:]{1,40}:\s*', '', ref or ''))
     melhor, nota = None, 0.0
     for cid, c in claims.items():
-        if c.get('pauta_id') != pauta or not c.get('proposition'):
+        if c.get('pauta_id') not in filmes.pautas(pauta) or not c.get('proposition'):
             continue
         prop = _norm(c['proposition'])
         palavras = {w for w in re.findall(r'[a-z0-9]{4,}', alvo)}
@@ -113,6 +115,7 @@ def avaliar(roteiro: dict, claims: dict, autores=()) -> dict:
     rx_autor = _rx(*[re.escape(_norm(a)) for a in autores]) if autores else None
     categoria = roteiro.get('categoria', '')
     pauta = roteiro.get('pauta_id')
+    permitidas = filmes.pautas(pauta)
     ficcao = categoria in FICCAO
 
     def falha(lista, bloco, regra, msg):
@@ -162,7 +165,7 @@ def avaliar(roteiro: dict, claims: dict, autores=()) -> dict:
         for cid in ids:
             c = claims[cid]
             usadas.append(cid)
-            if c['pauta_id'] != pauta:   # erro, não aviso (auditoria S03-03): a afirmação de outra história não sustenta esta
+            if c['pauta_id'] not in permitidas:   # erro, não aviso (auditoria S03-03): a afirmação de outra história não sustenta esta
                 falha(erros, n, 'R2', f'{cid} é da pauta {c["pauta_id"]}, não de {pauta}: use uma afirmação desta pauta')
                 continue
             status, uso = c['status'], str(c['narrative_use'])
@@ -220,7 +223,8 @@ def autores_da_pauta(con, pauta_id: str) -> list:
     "Dionisio Alves de Castro" e personagem real "José de Almeida Castro")."""
     import json
     spans, props = set(), []
-    for r in con.execute('SELECT span_ids, proposition FROM claims WHERE pauta_id = ?', (pauta_id,)):
+    onde, ps = filmes.onde(pauta_id)
+    for r in con.execute(f'SELECT span_ids, proposition FROM claims WHERE {onde}', ps):
         spans.update(json.loads(r['span_ids'] or '[]'))
         props.append(r['proposition'] or '')
     if not spans:
