@@ -16,6 +16,8 @@ import sys
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(RAIZ))
+from tronqueira.convite import so_historia   # noqa: E402
 
 
 def roteiro_aprovado(con, ep: str) -> dict | None:
@@ -33,7 +35,7 @@ REPETIDA = re.compile(r'\b(\w{2,}) \1\b', re.I)
 def paragrafos(rot: dict) -> list[str]:
     """Junta os blocos em parágrafos de leitura: quebra ao mudar de ato ou de cenário, e a cada ~70 palavras."""
     saida, atual, chave = [], [], object()
-    for b in sorted(rot.get('blocos', []), key=lambda b: b.get('ordem', 0)):
+    for b in sorted(so_historia(rot.get('blocos', [])), key=lambda b: b.get('ordem', 0)):
         texto = REPETIDA.sub(r'\1', ' '.join((b.get('narracao') or '').split()))   # "lá lá" de digitação
         if not texto:
             continue
