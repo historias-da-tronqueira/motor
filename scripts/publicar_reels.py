@@ -522,6 +522,17 @@ def sem_rede(itens: list, rede: str) -> list:
     return [i for i in saida if i['redes']]
 
 
+def sem_agendados(itens: list, caminho=None) -> list:
+    """Tira o Facebook dos cortes que já estão agendados na Página por fora do motor: o post agendado só aparece na
+    leitura da conta depois de sair, e o motor publicaria o mesmo corte minutos antes ou depois."""
+    try:
+        dados = json.loads(Path(caminho or RAIZ / 'data' / 'facebook_agenda.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return itens
+    fora = {(a['episodio'], int(a['n'])) for a in dados.get('agendados', [])}
+    return [x for i in itens for x in (sem_rede([i], 'fb') if (i['episodio'], int(i['n'])) in fora else [i])]
+
+
 def via_do_facebook() -> str:
     try:
         return json.loads((RAIZ / 'data' / 'publicador_reels.json').read_text(encoding='utf-8')).get('facebook_via', '')
@@ -574,6 +585,8 @@ def main():
     if via_do_facebook() == 'agendado':
         agenda, sem_vaga = sem_rede(agenda, 'fb'), sem_rede(sem_vaga, 'fb')
         print('Facebook fora do motor: sai do que está agendado pelo Windsor (data/facebook_agenda.json)')
+    else:
+        agenda, sem_vaga = sem_agendados(agenda), sem_agendados(sem_vaga)
     print(f'{len(agenda)} cortes na fila (plano do YouTube + agenda manual)')
     reserva = None
     if envio is meta and os.environ.get('WINDSOR_API_KEY'):

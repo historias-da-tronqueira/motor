@@ -87,3 +87,11 @@ def test_fila_do_facebook_segue_o_plano_e_completa_com_o_acervo(tmp_path):
     ff.gravar('EP-0024', 1, '2026-12-10T15:07:00Z', '7', a)
     ag = json.loads(a.read_text(encoding='utf-8'))
     assert ('EP-0024', 1) not in [(i['episodio'], i['n']) for i in ff.montar(plano, manual, ag, date(2026, 12, 10), 2, AGORA)]
+
+
+def test_motor_pula_no_facebook_o_que_ja_esta_agendado(tmp_path):
+    a = tmp_path / 'a.json'
+    a.write_text(json.dumps({'agendados': [{'episodio': ITEM['episodio'], 'n': 1}]}), encoding='utf-8')
+    r = pr.sem_agendados([ITEM, {**ITEM, 'n': 2}, {**ITEM, 'redes': ['fb']}], a)
+    assert [(i['n'], i.get('redes')) for i in r] == [(1, ['ig']), (2, None)]
+    assert pr.sem_agendados([ITEM], tmp_path / 'nao_existe') == [ITEM]

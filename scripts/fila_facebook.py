@@ -3,10 +3,10 @@
     fila_facebook.py --inicio AAAA-MM-DD [--dias 14] [--legendas]
     fila_facebook.py --gravar EP-XXXX N AAAA-MM-DDTHH:MM:SSZ ID      registra o que foi agendado
 
-Por que: o que o aplicativo próprio publica na Página só aparece para quem tem função nele (data/facebook_invisiveis.json)
-e o motor não tem a chave do Windsor. A ação create_video_post do Windsor agenda até 29 dias à frente, então a Página
-fica abastecida sem execução diária. data/facebook_agenda.json guarda o que o público já viu e o que está agendado; é a
-única guarda contra repetição, por isso o --gravar vem logo depois de cada agendamento.
+Via de reserva, para quando o motor não puder publicar na Página (01/01/2027: o aplicativo estava em modo de
+desenvolvimento e o público não via nada). A ação create_video_post do Windsor agenda até 29 dias à frente.
+data/facebook_agenda.json guarda o que o público já viu e o que está agendado; é a única guarda contra repetição, por
+isso o --gravar vem logo depois de cada agendamento. O motor pula no Facebook o que está agendado ali.
 Vagas: 12h07 e 18h07 de Brasília. Em cada uma entra o corte do plano dos Shorts; se a Página já tem, entra um do acervo,
 entidades primeiro e sem o mesmo episódio nas duas vagas vizinhas."""
 import argparse
