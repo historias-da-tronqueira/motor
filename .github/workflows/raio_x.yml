@@ -8,6 +8,9 @@ on:
       so_meta:
         description: "ler só a Meta (sim/nao)"
         default: "nao"
+      comentarios:
+        description: "ler só os comentários da Página do Facebook (sim/nao)"
+        default: "nao"
 permissions:
   contents: read
   issues: write
@@ -27,9 +30,11 @@ jobs:
       META_IG_ID: ${{ secrets.META_IG_ID }}
       LONGOS: ${{ inputs.longos }}
       SO_META: ${{ inputs.so_meta }}
+      COMENTARIOS: ${{ inputs.comentarios }}
     steps:
       - uses: actions/checkout@v4
       - run: pip install -q requests
       - run: |
           [ "$SO_META" = "sim" ] && extra=--so-meta
+          [ "$COMENTARIOS" = "sim" ] && extra=--comentarios
           python scripts/raio_x.py --longos "$LONGOS" $extra
