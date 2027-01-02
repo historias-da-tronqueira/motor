@@ -1,0 +1,29 @@
+name: Raio-X do canal (só leitura)
+on:
+  workflow_dispatch:
+    inputs:
+      longos:
+        description: "ids dos longos para leitura individual, separados por espaço"
+        default: ""
+permissions:
+  contents: read
+  issues: write
+env:
+  TRONQUEIRA_REPO_DADOS: ${{ secrets.REPO_DADOS || github.repository }}
+jobs:
+  ler:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ secrets.DADOS_TOKEN || secrets.GITHUB_TOKEN }}
+      YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+      YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+      YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+      META_PAGE_TOKEN: ${{ secrets.META_PAGE_TOKEN }}
+      META_PAGE_ID: ${{ secrets.META_PAGE_ID }}
+      META_IG_ID: ${{ secrets.META_IG_ID }}
+      LONGOS: ${{ inputs.longos }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q requests
+      - run: python scripts/raio_x.py --longos "$LONGOS"
