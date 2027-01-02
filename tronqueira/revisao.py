@@ -23,12 +23,13 @@ import hashlib
 import json
 import re
 
-from . import modelos
+from . import filmes, modelos
 from .estados import mudar_estado
 from .execucao import avaliar_execucao, pessoas_reais, protege_menor
 from .portao_fontes import FICCAO, autores_da_pauta, avaliar, carregar_claims, descricao_fontes
 from .roteiro import (ABERTURA_FIXA, AVISO_APOIO, FECHAMENTO_FIXO, _chamar, _erros_por_ato, _renumerar,
-                      checar_estrutura, contar_como_versao, montar_dossie, palavras, palavras_do_ato, saida_do_ato, pedido_ato)
+                      checar_estrutura, contar_como_versao, montar_dossie, palavras, palavras_do_ato, saida_do_ato, pedido_ato,
+                      atos_de, tem_suicidio)
 from .db import agora
 
 REVISOR = 'gemini-3.5-flash-lite'
@@ -97,10 +98,12 @@ def anteriores(con, ep, limite=60) -> list:
     (Oxum) foi comparado com o EP-0006, a 1ª tentativa reprovada da MESMA história, e o revisor reprovou três versões
     por "cópia de um episódio anterior" que nunca foi publicado."""
     pauta = con.execute('SELECT pauta_id FROM episodes WHERE episode_id = ?', (ep,)).fetchone()['pauta_id']
-    out = []
-    for r in con.execute("""SELECT s.episode_id, s.body_json, s.gate_result, e.state FROM script_versions s
+    out, do_filme = [], filmes.pautas(pauta)
+    for r in con.execute("""SELECT s.episode_id, s.body_json, s.gate_result, e.state, e.pauta_id FROM script_versions s
                             JOIN episodes e ON e.episode_id = s.episode_id
                             WHERE s.episode_id != ? AND e.pauta_id != ? ORDER BY s.created_at DESC""", (ep, pauta)):
+        if r['pauta_id'] in do_filme:      # o filme reconta de propósito as histórias das pautas que ele junta
+            continue
         if r['episode_id'] in {o['episode_id'] for o in out}:
             continue
         gate = json.loads(r['gate_result'] or '{}')
@@ -262,7 +265,7 @@ def _reescrever(con, ep, pauta, rot, versao, minutos, erros, chamar):
     dossie = montar_dossie(con, pauta)
     escaleta = rot.get('escaleta') or {}
     blocos = rot['blocos']
-    atos = [[b for b in blocos if b.get('ato') == a] for a in (1, 2, 3)]
+    atos = [[b for b in blocos if b.get('ato') == a] for a in range(1, atos_de(minutos) + 1)]
     por_ato = _erros_por_ato(erros, blocos, minutos)
     nova = versao + 1
     for a, errs in sorted(por_ato.items()):
@@ -297,7 +300,7 @@ def _reescrever(con, ep, pauta, rot, versao, minutos, erros, chamar):
     ok = not erros_portoes
     if ok:
         novo_rot['descricao_fontes'] = descricao_fontes(con, portao['claims_usadas'])
-        if con.execute("SELECT 1 FROM claims WHERE pauta_id = ? AND sensitivity = 'suicidio'", (pauta,)).fetchone():
+        if tem_suicidio(con, pauta):
             novo_rot['aviso_descricao'] = AVISO_APOIO
     con.execute("""INSERT OR REPLACE INTO script_versions (script_id, episode_id, version, model, prompt_hash, body_json,
                    gate_result, created_at) VALUES (?,?,?,?,?,?,?,?)""",

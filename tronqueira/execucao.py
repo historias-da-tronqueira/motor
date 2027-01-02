@@ -9,6 +9,7 @@ import json
 import re
 from pathlib import Path
 
+from . import filmes
 from .portao_fontes import _norm, _rx
 
 CATALOGO = Path(__file__).resolve().parents[1] / 'data' / 'catalogo_sons.json'
@@ -76,7 +77,8 @@ def protege_menor(con, pauta_id: str) -> bool:
 def pessoas_reais(con, pauta_id: str) -> list:
     """Nomes de pessoas reais da pauta (afirmações marcadas como pessoa_real), para não irem à imagem."""
     nomes = set()
-    for r in con.execute("SELECT proposition FROM claims WHERE pauta_id = ? AND sensitivity = 'pessoa_real'", (pauta_id,)):
+    onde, ps = filmes.onde(pauta_id)
+    for r in con.execute(f"SELECT proposition FROM claims WHERE {onde} AND sensitivity = 'pessoa_real'", ps):
         for m in NOME.finditer(r['proposition'] or ''):
             if not NAO_E_PESSOA.search(_norm(m.group(1))):
                 nomes.add(m.group(1))
@@ -96,7 +98,10 @@ def ato_final_reconta(blocos: list) -> float:
         return {w[:6] for w in re.findall(r'\w{4,}', (b.get('narracao') or '').lower())}
     atos = {b.get('ato') or 1 for b in blocos}
     ultimo = [b for b in blocos if (b.get('ato') or 1) == max(atos)][:-1] if len(atos) > 1 else []
-    antes = [raizes(b) for b in blocos if (b.get('ato') or 1) != max(atos)]
+    # filme (mais de 3 atos): compara só com o capítulo anterior. Com mais de 100 blocos, algum sempre parece por acaso, e o
+    # último capítulo volta de propósito à cena do primeiro.
+    antes = [raizes(b) for b in blocos if (b.get('ato') or 1) != max(atos)
+             and (len(atos) <= 3 or (b.get('ato') or 1) == sorted(atos)[-2])]
     if len(ultimo) < 3:                                   # com um ou dois blocos a média não diz nada
         return 0.0
     return sum(max(len(raizes(b) & a) for a in antes) / max(1, len(raizes(b))) for b in ultimo) / len(ultimo)

@@ -21,7 +21,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-from . import series, modelos
+from . import filmes, modelos, series
 from .execucao import CENA_PROIBIDA, SENSUAL, _norm
 from .roteiro import _chamar
 
@@ -77,7 +77,7 @@ def checar(emb: dict, protege_menor=False, pessoas=()) -> list:
         erros.append('falta o título')
     elif len(t) > MAX_TITULO:
         erros.append(f'título com {len(t)} caracteres (máximo {MAX_TITULO})')
-    if re.search(r'\bquem (e|é|foi)\b', t.lower()):
+    if re.search(r'\bquem (e|é|foi)\b', t.lower()) and not emb.get('filme'):
         erros.append('título "Quem é...": a pesquisa mostrou que isso fracassa com entidade conhecida')
     thumbs = emb.get('thumbnails') or []
     if len(thumbs) != 3:
@@ -244,6 +244,11 @@ def pedir(con, ep, rot, pauta: dict, protege_menor=False, pessoas=(), chamar=mod
             'protagonista_menor_de_idade': protege_menor,
             'roteiro': {'titulo_de_trabalho': rot.get('titulo_de_trabalho'), 'escaleta': rot.get('escaleta'),
                         'narracao': [b['narracao'] for b in rot['blocos']]}}
+    filme = filmes.da_pauta(rot.get('pauta_id'))
+    if filme:
+        base['filme'] = {'pergunta': filme['pergunta'], 'como_usar':
+                         'É um filme com a história completa. O título é a pergunta que o público faz, com o nome da entidade, '
+                         'em até 60 caracteres, e pode começar por "Quem é" ou "Quem foi". Parta de filme.pergunta.'}
     alta = titulos_em_alta(pauta)
     if alta:
         base['titulos_que_ja_puxam_publico'] = {
@@ -254,6 +259,8 @@ def pedir(con, ep, rot, pauta: dict, protege_menor=False, pessoas=(), chamar=mod
         pedido = {**base, 'erros_a_corrigir': erros} if erros else base
         emb = _chamar(con, f'{ep}:embalagem:{rodada}t{tentativa}', MODELO, SISTEMA, json.dumps(pedido, ensure_ascii=False),
                       3000, chamar) or {}
+        if filme:
+            emb['filme'] = True
         erros = checar(emb, protege_menor, pessoas)
         if not erros:
             erros = conferir_promessa(con, ep, emb, rot, f'{rodada}{tentativa}', revisor)

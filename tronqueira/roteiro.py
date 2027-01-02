@@ -17,7 +17,7 @@ import json
 import re
 from pathlib import Path
 
-from . import continuidade, direcao_arte, experimentos, modelos
+from . import continuidade, direcao_arte, experimentos, filmes, modelos
 from .db import agora
 from .estados import mudar_estado
 from .livro_caixa import operacao
@@ -37,6 +37,9 @@ MAX_PALAVRAS_GANCHO = 30          # gancho frio de até ~20 s
 SOBRA_GANCHO, SOBRA_BLOCO = 6, 14
 ATOS = 3
 PESO_ATOS = (0.25, 0.50, 0.25)   # começo, meio e fim
+# 02/01/2027: o filme (data/filmes.json) tem um ato por capítulo. Um ato de 50% de 30 min passaria do que o modelo escreve bem
+# numa resposta só, e cada capítulo precisa de gancho e fim próprios.
+MINUTOS_FILME, ATOS_FILME = 20, 7
 MAX_RODADAS_REESCRITA = 3
 # P4: uma imagem pode servir a dois blocos seguidos (o segundo mostra um detalhe dela). Fica desligado até o titular
 # aprovar o visual no teste do piloto. Testado em 15/11/2026 e recusado: uma imagem por bloco é superior (titular).
@@ -92,6 +95,19 @@ class SemDossie(RuntimeError):
 
 # ---------------- dossiê ----------------
 
+def tem_suicidio(con, pauta_id: str) -> bool:
+    onde, ps = filmes.onde(pauta_id)
+    return bool(con.execute(f"SELECT 1 FROM claims WHERE {onde} AND sensitivity = 'suicidio'", ps).fetchone())
+
+
+def pesos(minutos: int) -> tuple:
+    return PESO_ATOS if minutos < MINUTOS_FILME else (1 / ATOS_FILME,) * ATOS_FILME
+
+
+def atos_de(minutos: int) -> int:
+    return len(pesos(minutos))
+
+
 def montar_dossie(con, pauta_id: str) -> dict:
     topico = con.execute('SELECT * FROM topics WHERE pauta_id = ?', (pauta_id,)).fetchone()
     if topico is None:
@@ -101,8 +117,10 @@ def montar_dossie(con, pauta_id: str) -> dict:
     if veredito is None and categoria != 'Ficção original':
         raise SemDossie(f'pauta {pauta_id} sem pesquisa aceita: só ficção original dispensa dossiê')
     usaveis, proibidas, notas = [], [], []
+    filme = filmes.da_pauta(pauta_id)
     autores = autores_da_pauta(con, pauta_id)
-    for c in con.execute('SELECT * FROM claims WHERE pauta_id = ? ORDER BY claim_id', (pauta_id,)):
+    onde, ps = filmes.onde(pauta_id)
+    for c in con.execute(f'SELECT * FROM claims WHERE {onde} ORDER BY claim_id', ps):
         raw = json.loads(c['raw_json'])
         fato = limpar_proposicao(c['proposition'], autores)
         item = {'claim_id': c['claim_id'], 'proposicao': fato,
@@ -123,10 +141,12 @@ def montar_dossie(con, pauta_id: str) -> dict:
             usaveis.append(item)
     return {'pauta_id': pauta_id, 'titulo': topico['titulo'], 'protagonista': topico['protagonista'],
             'tradicao': topico['tradicao'], 'categoria': categoria,
-            'premissa': _premissa_revista(pauta_id) or (veredito['premise'] if veredito else _premissa_do_banco(pauta_id)),
+            'premissa': (filme or {}).get('premissa') or _premissa_revista(pauta_id) or (veredito['premise'] if veredito else _premissa_do_banco(pauta_id)),
             'cautelas_da_pesquisa': veredito['cautions'] if veredito else None,
             'afirmacoes_usaveis': usaveis, 'nao_afirmar': [p['proposicao'] for p in proibidas],
             'notas_para_quem_escreve': notas,
+            **({'filme': {'pergunta': filme['pergunta'], 'capitulos': [{'ato': i, **c} for i, c in enumerate(filme['capitulos'], 1)]}}
+               if filme else {}),
             **({'serie': serie} if (serie := series.da_pauta(pauta_id)) else {})}
 
 
@@ -162,14 +182,18 @@ def pedido_escaleta(dossie, estrutura, abertura, minutos, licoes=None):
                'estrutura': {'nome': estrutura, 'como_funciona': ESTRUTURAS.get(estrutura, '')},
                'abertura': {'tipo': abertura, 'como_funciona': ABERTURAS.get(abertura, '')},
                'tamanho': {'minutos': minutos, 'palavras': alvo,
-                           'atos': [{'ato': i + 1, 'palavras': int(alvo * p)} for i, p in enumerate(PESO_ATOS)]}}
+                           'atos': [{'ato': i + 1, 'palavras': int(alvo * p)} for i, p in enumerate(pesos(minutos))]}}
+    if dossie.get('filme'):
+        usuario['filme'] = ('É um filme de vários capítulos. Cada ato é o capítulo de mesmo número em dossie.filme.capitulos: siga o '
+                            'que ele conta e como termina. Uma pergunta só, a de dossie.filme.pergunta, atravessa o filme e se '
+                            'responde no último capítulo. Cada capítulo abre numa cena nova e fecha com um motivo para ouvir o próximo.')
     if licoes:
         usuario['licoes_dos_roteiros_anteriores'] = licoes
     return _sistema(FORMATO_ESCALETA), json.dumps(usuario, ensure_ascii=False)
 
 
 def palavras_do_ato(minutos, ato):
-    return int(minutos * PALAVRAS_POR_MINUTO * PESO_ATOS[ato - 1])
+    return int(minutos * PALAVRAS_POR_MINUTO * pesos(minutos)[ato - 1])
 
 
 def saida_do_ato(minutos, ato):
@@ -182,7 +206,8 @@ def saida_do_ato(minutos, ato):
 def pedido_ato(dossie, escaleta, ato, minutos, fim_anterior=None, erros=None, versao_anterior=None, ja_ditos=None,
                licoes=None):
     palavras = palavras_do_ato(minutos, ato)
-    lembretes = [f'Escreva SÓ o ato {ato} de {ATOS}, com {palavras} palavras de narração no total '
+    atos = atos_de(minutos)
+    lembretes = [f'Escreva SÓ o ato {ato} de {atos}, com {palavras} palavras de narração no total '
                  f'(de {int(palavras * 0.85)} a {int(palavras * 1.2)}), em blocos de 20 a 38 palavras (cada bloco é uma imagem de 9 a 16 segundos).']
     if ato == 1:
         lembretes += [f'Bloco 1: gancho frio (até {MAX_PALAVRAS_GANCHO} palavras), o momento mais forte, antes de qualquer apresentação.',
@@ -192,10 +217,14 @@ def pedido_ato(dossie, escaleta, ato, minutos, fim_anterior=None, erros=None, ve
                       'Até o fim do bloco 3, quem assiste já sabe o que o protagonista quer e quem ou o que está no caminho. '
                       'Lugar, época e passado entram depois, no meio da ação. Se uma versão precisa de atribuição, ela entra '
                       'do bloco 3 em diante.']
-    if ato == ATOS:
+    if ato == atos:
         lembretes.append(f'O último bloco termina exatamente com "{FECHAMENTO_FIXO}", e antes dessa frase '
                          f'tem no máximo 32 palavras.')
-    lembretes += series.lembretes(dossie.get('serie'), ato, ATOS)
+    lembretes += series.lembretes(dossie.get('serie'), ato, atos)
+    if dossie.get('filme'):
+        cap = dossie['filme']['capitulos'][ato - 1]
+        lembretes.append(f'Este ato é o capítulo "{cap["nome"]}" do filme. {cap["conta"]} Quem chegou agora precisa entender a cena; '
+                         'não resuma os capítulos anteriores e não diga a palavra "capítulo".')
     if REAPROVEITAR_IMAGEM:
         lembretes.append('Em cerca de metade dos blocos (nunca nos blocos 1 e 2, nunca dois seguidos), continue na mesma '
                          'imagem do bloco anterior: marque "tela": {"continua": true, "movimento": ...} e não descreva '
@@ -438,7 +467,7 @@ def _renumerar(atos_blocos):
 
 def _erros_por_ato(erros, blocos, minutos):
     """Leva cada erro ao ato em que ele está; erro de tamanho vai aos atos fora do alvo."""
-    por_ato = {a: [] for a in range(1, ATOS + 1)}
+    por_ato = {a: [] for a in range(1, atos_de(minutos) + 1)}
     ato_de = {b['ordem']: b['ato'] for b in blocos}
     for e in erros:
         if e.get('bloco') in ato_de:
@@ -476,18 +505,18 @@ def gerar_roteiro(con, episode_id: str, modelo: str = 'claude-sonnet-5-5', minut
     versao = con.execute('SELECT COUNT(*) FROM script_versions WHERE episode_id = ?', (episode_id,)).fetchone()[0] + 1
     pre = f'{episode_id}:roteiro:v{versao}'
 
-    licoes = licoes_recentes(con, episode_id)
+    licoes, n_atos = licoes_recentes(con, episode_id), atos_de(minutos)
     sistema, usuario = pedido_escaleta(dossie, estrutura, abertura, minutos, licoes)
-    escaleta = _chamar(con, f'{pre}:escaleta', modelo, sistema, usuario, 4000, chamar)
+    escaleta = _chamar(con, f'{pre}:escaleta', modelo, sistema, usuario, 4000 if n_atos == ATOS else 9000, chamar)
     if not escaleta:
         mudar_estado(con, episode_id, 'FALHA', 'escaleta inválida')
         return {'ok': False, 'estado': 'FALHA', 'motivo': 'escaleta inválida'}
 
-    direcao = direcao_arte.decidir(escaleta, ATOS)   # continuísta: tom de luz por ato, sem chamar modelo
+    direcao = direcao_arte.decidir(escaleta, n_atos)   # continuísta: tom de luz por ato, sem chamar modelo
 
-    atos, historico, erros_ato = [None] * ATOS, [], {}
+    atos, historico, erros_ato = [None] * n_atos, [], {}
     for rodada in range(MAX_RODADAS_REESCRITA + 1):
-        alvo_atos = list(range(1, ATOS + 1)) if rodada == 0 else sorted(erros_ato)
+        alvo_atos = list(range(1, n_atos + 1)) if rodada == 0 else sorted(erros_ato)
         for a in alvo_atos:
             fim_anterior = (atos[a - 2] or [])[-2:] if a > 1 else None
             max_saida = saida_do_ato(minutos, a)
@@ -524,7 +553,7 @@ def gerar_roteiro(con, episode_id: str, modelo: str = 'claude-sonnet-5-5', minut
 
     ok = not erros
     rot['descricao_fontes'] = descricao_fontes(con, portao['claims_usadas']) if ok else None
-    if ok and con.execute("SELECT 1 FROM claims WHERE pauta_id = ? AND sensitivity = 'suicidio'", (ep['pauta_id'],)).fetchone():
+    if ok and tem_suicidio(con, ep['pauta_id']):
         rot['aviso_descricao'] = AVISO_APOIO
     resultado = {'ok': ok, 'erros': erros, 'avisos': portao['avisos'], 'claims_usadas': portao['claims_usadas'],
                  'palavras': palavras(blocos), 'blocos': len(blocos), 'historico': historico}
@@ -574,7 +603,7 @@ def reaproveitar_roteiro(con, episode_id: str, minutos: int, gravar: bool = True
     if erros:
         return {'ok': False, 'motivo': 'continua reprovado', 'regras': sorted({e['regra'] for e in erros})}
     rot['descricao_fontes'] = descricao_fontes(con, portao['claims_usadas'])
-    if con.execute("SELECT 1 FROM claims WHERE pauta_id = ? AND sensitivity = 'suicidio'", (pauta,)).fetchone():
+    if tem_suicidio(con, pauta):
         rot['aviso_descricao'] = AVISO_APOIO
     resultado = dict(anterior, ok=True, erros=[], avisos=portao['avisos'], claims_usadas=portao['claims_usadas'],
                      reaproveitado={'em': agora(), 'regras_antes': sorted({e['regra'] for e in anterior.get('erros') or []})})
