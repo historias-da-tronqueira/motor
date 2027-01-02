@@ -104,15 +104,42 @@ def meta(env=os.environ, graph=_graph) -> dict:
             saida[nome] = d.get('data', d)
         except Exception as e:   # noqa: BLE001
             saida[nome] = {'erro': motivo(e)}
+    saida['fb_origem'] = origem_facebook(saida, tk, graph)
     return saida
+
+
+def origem_facebook(saida: dict, tk: str, graph) -> list:
+    """Qual aplicativo publicou cada vídeo recente da Página e se ele está público. Post publicado por aplicativo em
+    modo de desenvolvimento só aparece para quem tem função nele, e a Meta devolve esse post como qualquer outro."""
+    fora = []
+    videos = saida.get('fb_reels') if isinstance(saida.get('fb_reels'), list) else []
+    for v in sorted(videos, key=lambda x: x.get('created_time', ''), reverse=True)[:45]:
+        item = {'id': v['id'], 'em': v.get('created_time', '')[:16], 'views': v.get('views')}
+        try:
+            d = graph(v['id'], 'post_id,published,status,privacy,permalink_url', tk)
+            item.update({k: d.get(k) for k in ('published', 'permalink_url')})
+            item['estado'] = (d.get('status') or {}).get('video_status')
+            item['privacidade'] = (d.get('privacy') or {}).get('value')
+            if d.get('post_id'):
+                pid = str(d['post_id'])
+                pid = pid if '_' in pid else f"{saida['pagina'].get('id')}_{pid}"
+                p = graph(pid, 'application,is_published,is_hidden,privacy', tk)
+                item['aplicativo'] = (p.get('application') or {}).get('name')
+                item['post_publicado'], item['oculto'] = p.get('is_published'), p.get('is_hidden')
+        except Exception as e:   # noqa: BLE001
+            item['erro'] = motivo(e)
+        fora.append(item)
+    return fora
 
 
 def main():
     a = argparse.ArgumentParser()
+    a.add_argument('--so-meta', action='store_true', help='lê só a Meta')
     a.add_argument('--longos', default='', help='ids dos longos para leitura individual, separados por espaço')
     args = a.parse_args()
     hoje = date.today()
-    dados = {'em': hoje.isoformat(), 'youtube': ler(youtube.token_do_canal(), consultas(hoje, args.longos.split())), 'meta': meta()}
+    dados = {'em': hoje.isoformat(), 'meta': meta(),
+             'youtube': {} if args.so_meta else ler(youtube.token_do_canal(), consultas(hoje, args.longos.split()))}
     falhas = [n for g in ('youtube', 'meta') for n, v in dados[g].items() if isinstance(v, dict) and 'erro' in v]
     total = len(dados['youtube']) + len(dados['meta'])
     print(f'{total - len(falhas)} de {total} consultas responderam; sem resposta: {", ".join(falhas) or "nenhuma"}')
@@ -126,7 +153,7 @@ def main():
             f.flush()
             return subprocess.run(['gh', *args_gh, '-R', repo_dados(), '--body-file', f.name], check=True,
                                   capture_output=True, text=True).stdout.strip()
-    url = gh('issue', 'create', '--title', f'Raio-X {hoje.isoformat()} (dados brutos, {len(partes)} partes)', corpo=partes[0])
+    url = gh('issue', 'create', '--title', f"Raio-X {'da Meta ' if args.so_meta else ''}{hoje.isoformat()} (dados brutos, {len(partes)} partes)", corpo=partes[0])
     for p in partes[1:]:
         gh('issue', 'comment', url.rsplit('/', 1)[-1], corpo=p)
     print('gravado na issue do repositório dos dados')

@@ -5,6 +5,9 @@ on:
       longos:
         description: "ids dos longos para leitura individual, separados por espaço"
         default: ""
+      so_meta:
+        description: "ler só a Meta (sim/nao)"
+        default: "nao"
 permissions:
   contents: read
   issues: write
@@ -23,7 +26,10 @@ jobs:
       META_PAGE_ID: ${{ secrets.META_PAGE_ID }}
       META_IG_ID: ${{ secrets.META_IG_ID }}
       LONGOS: ${{ inputs.longos }}
+      SO_META: ${{ inputs.so_meta }}
     steps:
       - uses: actions/checkout@v4
       - run: pip install -q requests
-      - run: python scripts/raio_x.py --longos "$LONGOS"
+      - run: |
+          [ "$SO_META" = "sim" ] && extra=--so-meta
+          python scripts/raio_x.py --longos "$LONGOS" $extra
