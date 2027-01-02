@@ -53,6 +53,13 @@ def _roteiro_aprovado(con, ep) -> dict:
     raise RuntimeError(f'{ep}: nenhum roteiro aprovado')
 
 
+def minutos_do_episodio(con, ep, minutos: int) -> int:
+    """Duração com que o roteiro já escrito nasceu. Retomar um roteiro de 7 min com o alvo novo de 11 o reprovaria por
+    tamanho e pagaria outro."""
+    r = con.execute('SELECT body_json FROM script_versions WHERE episode_id = ? ORDER BY version DESC LIMIT 1', (ep,)).fetchone()
+    return (json.loads(r[0]).get('minutos') if r else None) or minutos
+
+
 def _falha(con, ep, rel, motivo):
     mudar_estado(con, ep, 'FALHA', motivo)
     rel['parou_em'] = motivo
@@ -153,6 +160,7 @@ def produzir(con, ep: str, pasta: Path, guarda, minutos: int = 7, chamar=None, p
         mudar_estado(con, ep, anterior, 'retomada')
         estado = anterior
     pauta = _estado(con, ep)['pauta_id']
+    minutos = minutos_do_episodio(con, ep, minutos)
 
     # pesquisa: só segue se o acervo tem o veredito da pauta
     if estado == 'APROVADA':

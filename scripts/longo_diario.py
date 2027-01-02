@@ -43,7 +43,9 @@ MAX_PRODUCOES_DIA = 2                    # a agenda roda 4 vezes por dia (atraso
 # 13/12/2026 (titular, com recarga de US$ 15 na Anthropic): dois longos produzidos por dia até o fim de dezembro, mesmo
 # com o estoque em dia. Publicar continua um por dia; o excedente vira cortes para os Reels e estoque para janeiro.
 RITMO_DUPLO = (date(2026, 12, 14), date(2026, 12, 31))
-MINUTOS = 7
+# 02/01/2027: 11 min (era 7). 26 dos 29 episódios ficavam abaixo de 8 min, onde o YouTube não aceita anúncio no meio; os
+# vizinhos publicam perto de 20 min e 46% do tempo do canal é na TV. O portão aceita de 80% a 125%: de 8min48 a 13min45.
+MINUTOS = 11
 GRUPO_ESTADO = ('Produzir episódio', 'Cortes extras em lote', 'Métricas do canal', 'Importar métricas das redes',
                 'Traduzir títulos (es e en)', 'Livro - capítulo', 'Livro - ilustrações', 'Backup do banco de estado',
                 'Conciliar entregas nas redes', 'Publicar nas redes (Facebook e Instagram)')

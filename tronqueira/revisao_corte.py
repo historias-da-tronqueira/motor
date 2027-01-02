@@ -70,7 +70,8 @@ def normalizar(p):
 
 def valido(p) -> bool:
     return (isinstance(p, dict) and all(isinstance(p.get(k), bool) for k in PERGUNTAS)
-            and isinstance(p.get('nota'), (int, float)) and not isinstance(p.get('nota'), bool))
+            and isinstance(p.get('nota'), (int, float)) and not isinstance(p.get('nota'), bool)
+            and 1 <= p['nota'] <= 5)
 
 
 def julgar(p: dict) -> list:
