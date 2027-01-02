@@ -115,3 +115,34 @@ def test_registro_do_repositorio_e_valido():
         assert r['estado'] in ('fila', 'gerado', 'aprovado', 'recusado') and r['prompt'] and 0 <= r['centro_x'] <= 1
         if r['estado'] == 'aprovado':
             assert abertura.aprovado(r) == [], (r['episodio'], r['n'])
+
+
+def test_prazo_e_a_ultima_manha_antes_do_envio():
+    from datetime import datetime
+    assert abertura.prazo('2027-01-11', '18:00') == datetime(2027, 1, 4, 8, 23)
+    assert abertura.prazo('2027-01-12', '12:00') == datetime(2027, 1, 5, 8, 23)
+    assert abertura.prazo('2027-01-13', '08:00') == datetime(2027, 1, 5, 8, 23)
+
+
+def test_fila_ordena_pelo_prazo_e_tira_o_que_ja_subiu():
+    from datetime import datetime
+    registros = [
+        {'episodio': 'EP-1', 'n': 1, 'estado': 'fila'},
+        {'episodio': 'EP-2', 'n': 1, 'estado': 'recusado'}, {'episodio': 'EP-2', 'n': 1, 'estado': 'fila'},
+        {'episodio': 'EP-3', 'n': 1, 'estado': 'fila'}, {'episodio': 'EP-3', 'n': 1, 'estado': 'recusado'},
+        {'episodio': 'EP-4', 'n': 1, 'estado': 'fila'}, {'episodio': 'EP-5', 'n': 1, 'estado': 'fila'}]
+    plano = [{'episodio': 'EP-1', 'n': 1, 'dia': '2027-01-14', 'hora': '12:00', 'enviado': False},
+             {'episodio': 'EP-2', 'n': 1, 'dia': '2027-01-11', 'hora': '18:00', 'enviado': False},
+             {'episodio': 'EP-4', 'n': 1, 'dia': '2027-01-12', 'hora': '12:00', 'enviado': True},
+             {'episodio': 'EP-5', 'n': 1, 'dia': '2027-01-09', 'hora': '12:00', 'enviado': False}]
+    prontos, fora = abertura.fila(registros, plano, datetime(2027, 1, 2, 15, 27))
+    assert [(r['episodio'], r['prazo']) for r in prontos] == [('EP-2', '2027-01-04 08:23'), ('EP-1', '2027-01-07 08:23')]
+    assert {r['episodio']: m for r, m in fora} == {'EP-4': 'o Short já está no YouTube', 'EP-5': 'o prazo passou'}
+
+
+def test_fila_deixa_por_ultimo_o_corte_que_ainda_nao_existe():
+    from datetime import datetime
+    registros = [{'episodio': 'EP-9', 'n': 1, 'estado': 'fila'}, {'episodio': 'EP-1', 'n': 1, 'estado': 'fila'}]
+    plano = [{'episodio': 'EP-1', 'n': 1, 'dia': '2027-01-14', 'hora': '12:00', 'enviado': False}]
+    prontos, _ = abertura.fila(registros, plano, datetime(2027, 1, 2, 15, 27))
+    assert [(r['episodio'], r['prazo']) for r in prontos] == [('EP-1', '2027-01-07 08:23'), ('EP-9', None)]
