@@ -33,6 +33,9 @@ jobs:
       COMENTARIOS: ${{ inputs.comentarios }}
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/dados
+        if: env.TRONQUEIRA_REPO_DADOS != github.repository
+        with: {repo: "${{ env.TRONQUEIRA_REPO_DADOS }}", token: "${{ secrets.DADOS_TOKEN }}"}
       - run: pip install -q requests
       - run: |
           [ "$SO_META" = "sim" ] && extra=--so-meta
