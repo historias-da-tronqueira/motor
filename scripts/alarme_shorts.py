@@ -94,7 +94,7 @@ def issue(avisar: bool, corpo: str, gh=_gh) -> str | None:
         return 'aberta'
     if not avisar and abertas:
         for i in abertas:
-            gh(f"repos/{repo}/issues/{i['number']}/comments", '-f', f'body=As views voltaram.\n\n{corpo}')
+            gh(f"repos/{repo}/issues/{i['number']}/comments", '-f', f'body=Voltou ao normal.\n\n{corpo}')
             gh('-X', 'PATCH', f"repos/{repo}/issues/{i['number']}", '-f', 'state=closed')
         return 'fechada'
     return None
