@@ -517,6 +517,11 @@ def anotar(registro: Path, agora: datetime, feitos: list, via: str = 'Meta diret
             f.write('\n'.join(linhas) + '\n')
 
 
+def sem_rede(itens: list, rede: str) -> list:
+    saida = [{**i, 'redes': [r for r in redes_do_item(i) if r != rede]} for i in itens]
+    return [i for i in saida if i['redes']]
+
+
 def via_do_facebook() -> str:
     try:
         return json.loads((RAIZ / 'data' / 'publicador_reels.json').read_text(encoding='utf-8')).get('facebook_via', '')
@@ -566,6 +571,9 @@ def main():
     preparar(con)
     sem_vaga = []
     agenda = carregar_agenda(args.agenda, sem_vaga)
+    if via_do_facebook() == 'agendado':
+        agenda, sem_vaga = sem_rede(agenda, 'fb'), sem_rede(sem_vaga, 'fb')
+        print('Facebook fora do motor: sai do que está agendado pelo Windsor (data/facebook_agenda.json)')
     print(f'{len(agenda)} cortes na fila (plano do YouTube + agenda manual)')
     reserva = None
     if envio is meta and os.environ.get('WINDSOR_API_KEY'):

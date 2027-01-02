@@ -62,3 +62,28 @@ def test_registro_diz_a_via_do_facebook(tmp_path):
     pr.anotar(r, AGORA, [('EP-0004', 'fb_recup_2', 'ok 7'), ('EP-0004', 'ig_reel_2', 'ok 8')], 'Meta direto', 'Windsor API')
     s = r.read_text(encoding='utf-8')
     assert 'corte_2 | facebook (Windsor API, 7)' in s and 'instagram (Meta direto, 8)' in s
+
+
+def test_agendado_tira_o_facebook_do_motor():
+    itens = pr.sem_rede([ITEM, {**ITEM, 'n': 2, 'redes': ['fb']}], 'fb')
+    assert [(i['n'], i['redes']) for i in itens] == [(1, ['ig'])]
+
+
+def test_fila_do_facebook_segue_o_plano_e_completa_com_o_acervo(tmp_path):
+    from datetime import date
+    s = importlib.util.spec_from_file_location('ff', Path(__file__).parents[1] / 'scripts' / 'fila_facebook.py')
+    ff = importlib.util.module_from_spec(s)
+    s.loader.exec_module(ff)
+    c = lambda ep, n, **k: {'episodio': ep, 'n': n, 'arquivo': f'corte_{n}.mp4', 'titulo': f'{ep} {n}', **k}   # noqa: E731
+    plano = [c('EP-0024', 1, dia='2026-12-10', hora='12:00'), c('EP-0024', 2, dia='2026-12-10', hora='18:00')]
+    manual = [c('EP-0029', 1), c('EP-0004', 1), c('EP-0018', 1)]
+    ag = {'ja_visiveis': [['EP-0024', 2]], 'agendados': []}
+    f = ff.montar(plano, manual, ag, date(2026, 12, 10), 2, AGORA)
+    assert [(i['episodio'], i['n'], i['quando']) for i in f] == [
+        ('EP-0024', 1, '2026-12-10T15:07:00Z'), ('EP-0004', 1, '2026-12-10T21:07:00Z'),
+        ('EP-0029', 1, '2026-12-11T15:07:00Z')]            # Tiriri fora; sem repetir o que a Página já viu
+    a = tmp_path / 'a.json'
+    a.write_text(json.dumps(ag), encoding='utf-8')
+    ff.gravar('EP-0024', 1, '2026-12-10T15:07:00Z', '7', a)
+    ag = json.loads(a.read_text(encoding='utf-8'))
+    assert ('EP-0024', 1) not in [(i['episodio'], i['n']) for i in ff.montar(plano, manual, ag, date(2026, 12, 10), 2, AGORA)]

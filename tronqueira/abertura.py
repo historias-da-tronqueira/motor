@@ -13,9 +13,10 @@ com defeito, o corte sai exatamente como sempre saiu. O som do clipe é descarta
 import hashlib
 import json
 import subprocess
+from datetime import datetime, time, timedelta
 from pathlib import Path
 
-from . import quadros
+from . import quadros, shorts
 
 DUR_MIN, DUR_MAX = 3.8, 15.5
 LARGURA_MIN, ALTURA_MIN = 720, 1280
@@ -142,3 +143,32 @@ def filtro(partes: list, imagem, cx: float, cy: float, total: float, tamanho: tu
 def do_corte(registros: list, episodio: str, n: int) -> dict | None:
     """O registro mais novo daquele corte."""
     return next((r for r in reversed(registros) if r.get('episodio') == episodio and r.get('n') == n), None)
+
+
+ENVIO_DIARIO = time(8, 23)  # publicar_shorts.yml, em São Paulo
+
+
+def prazo(dia: str, hora: str) -> datetime:
+    """A última manhã em que o Short ainda não subiu: a abertura precisa estar aplicada antes dela."""
+    limite = datetime.fromisoformat(f'{dia}T{hora}') - timedelta(days=shorts.HORIZONTE_DIAS)
+    envio = datetime.combine(limite.date(), ENVIO_DIARIO)
+    return envio if envio >= limite else envio + timedelta(days=1)
+
+
+def fila(registros: list, plano: list, agora: datetime) -> tuple:
+    """(pedidos na ordem do prazo, [(pedido, motivo de ficar fora)]). Corte que ainda não está no plano vai por último."""
+    agenda = {(p['episodio'], p['n']): p for p in plano}
+    prontos, fora = [], []
+    for ep, n in sorted({(r['episodio'], r['n']) for r in registros}):
+        r = do_corte(registros, ep, n)
+        if r.get('estado') != 'fila':
+            continue
+        p = agenda.get((ep, n))
+        limite = prazo(p['dia'], p['hora']) if p else None
+        if p and p['enviado']:
+            fora.append((r, 'o Short já está no YouTube'))
+        elif limite and limite <= agora:
+            fora.append((r, 'o prazo passou'))
+        else:
+            prontos.append({**r, 'prazo': limite.strftime('%Y-%m-%d %H:%M') if limite else None})
+    return sorted(prontos, key=lambda r: (r['prazo'] or '9', r['episodio'], r['n'])), fora
