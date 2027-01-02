@@ -132,17 +132,69 @@ def origem_facebook(saida: dict, tk: str, graph) -> list:
     return fora
 
 
+def comentarios_facebook(env=os.environ, graph=_graph) -> dict:
+    """Comentários da Página, só leitura: quantos há em cada post e vídeo, o texto dos que existem e as permissões do
+    token. O que a API recusar aparece com o motivo, para não virar "nenhum comentário"."""
+    tk, pagina = env.get('META_PAGE_TOKEN'), env.get('META_PAGE_ID')
+    if not (tk and pagina):
+        return {'erro': 'sem credencial da Meta'}
+    saida, itens = {'listas': {}, 'itens': []}, {}
+    try:
+        saida['permissoes'] = (graph('debug_token', '', tk, input_token=tk).get('data') or {}).get('scopes')
+    except Exception as e:   # noqa: BLE001
+        saida['permissoes'] = {'erro': motivo(e)}
+    resumo = 'comments.summary(true).filter(stream).limit(0)'
+    for nome, campos in (('posts', f'id,created_time,message,permalink_url,{resumo}'),
+                         ('video_reels', f'id,created_time,description,permalink_url,{resumo}'),
+                         ('videos', f'id,created_time,description,permalink_url,{resumo}')):
+        lidos, mais = 0, {'limit': 50}
+        try:
+            for _ in range(20):
+                d = graph(f'{pagina}/{nome}', campos, tk, **mais)
+                for x in d.get('data', []):
+                    lidos += 1
+                    itens.setdefault(x['id'], dict(x, lista=nome))
+                depois = (d.get('paging', {}).get('cursors') or {}).get('after')
+                if not (depois and d.get('data') and d['paging'].get('next')):
+                    break
+                mais['after'] = depois
+            saida['listas'][nome] = lidos
+        except Exception as e:   # noqa: BLE001
+            saida['listas'][nome] = {'lidos': lidos, 'erro': motivo(e)}
+    for x in itens.values():
+        r = x.pop('comments', None) or {}
+        x['total'] = (r.get('summary') or {}).get('total_count')
+        if x['total']:
+            try:
+                x['comentarios'] = graph(f"{x['id']}/comments", 'id,message,from,created_time,is_hidden,parent', tk,
+                                         filter='stream', order='chronological', limit=100).get('data', [])
+            except Exception as e:   # noqa: BLE001
+                x['comentarios'] = {'erro': motivo(e)}
+        saida['itens'].append(x)
+    return saida
+
+
 def main():
     a = argparse.ArgumentParser()
+    a.add_argument('--comentarios', action='store_true', help='lê só os comentários da Página do Facebook')
     a.add_argument('--so-meta', action='store_true', help='lê só a Meta')
     a.add_argument('--longos', default='', help='ids dos longos para leitura individual, separados por espaço')
     args = a.parse_args()
     hoje = date.today()
+    if args.comentarios:
+        c = comentarios_facebook()
+        print(f"{len(c.get('itens', []))} publicações lidas; {sum(bool(x['total']) for x in c.get('itens', []))} com comentário")
+        return gravar({'em': hoje.isoformat(), 'comentarios_facebook': c}, f'Comentários do Facebook {hoje.isoformat()}')
     dados = {'em': hoje.isoformat(), 'meta': meta(),
              'youtube': {} if args.so_meta else ler(youtube.token_do_canal(), consultas(hoje, args.longos.split()))}
     falhas = [n for g in ('youtube', 'meta') for n, v in dados[g].items() if isinstance(v, dict) and 'erro' in v]
     total = len(dados['youtube']) + len(dados['meta'])
     print(f'{total - len(falhas)} de {total} consultas responderam; sem resposta: {", ".join(falhas) or "nenhuma"}')
+    gravar(dados, f"Raio-X {'da Meta ' if args.so_meta else ''}{hoje.isoformat()}")
+
+
+def gravar(dados: dict, titulo: str):
+    """Grava numa issue do repositório dos dados, que é privado. Nada do conteúdo vai para o log da execução."""
     from tronqueira.config import repo_dados
     texto = json.dumps(dados, ensure_ascii=False, separators=(',', ':'))
     partes = [texto[i:i + 60000] for i in range(0, len(texto), 60000)]     # limite do GitHub: 65.536 por corpo
@@ -153,7 +205,7 @@ def main():
             f.flush()
             return subprocess.run(['gh', *args_gh, '-R', repo_dados(), '--body-file', f.name], check=True,
                                   capture_output=True, text=True).stdout.strip()
-    url = gh('issue', 'create', '--title', f"Raio-X {'da Meta ' if args.so_meta else ''}{hoje.isoformat()} (dados brutos, {len(partes)} partes)", corpo=partes[0])
+    url = gh('issue', 'create', '--title', f'{titulo} (dados brutos, {len(partes)} partes)', corpo=partes[0])
     for p in partes[1:]:
         gh('issue', 'comment', url.rsplit('/', 1)[-1], corpo=p)
     print('gravado na issue do repositório dos dados')

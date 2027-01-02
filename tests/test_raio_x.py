@@ -43,3 +43,27 @@ def test_origem_do_facebook_diz_o_aplicativo():
         return {'application': {'name': 'Tronqueira Publicador'}, 'is_published': True}
     r = rx.origem_facebook({'pagina': {'id': 'p'}, 'fb_reels': [{'id': 'v1', 'created_time': '2027-01-01T00:00', 'views': 0}]}, 't', graph)
     assert r[0]['aplicativo'] == 'Tronqueira Publicador' and r[0]['privacidade'] == 'EVERYONE'
+
+
+def test_comentarios_do_facebook_le_textos_e_mostra_recusa():
+    from scripts import raio_x
+
+    def graph(caminho, campos, token, **mais):
+        if caminho == 'debug_token':
+            return {'data': {'scopes': ['pages_read_engagement']}}
+        if caminho == '1/posts':
+            if 'after' in mais:
+                return {'data': [{'id': '1_b', 'comments': {'summary': {'total_count': 0}}}]}
+            return {'data': [{'id': '1_a', 'comments': {'summary': {'total_count': 1}}}],
+                    'paging': {'next': 'x', 'cursors': {'after': 'z'}}}
+        if caminho == '1_a/comments':
+            return {'data': [{'id': '9', 'message': 'Axé'}]}
+        if caminho == '1/video_reels':
+            return {'data': [{'id': '7', 'comments': {'summary': {'total_count': 2}}}]}
+        raise TimeoutError
+    c = raio_x.comentarios_facebook({'META_PAGE_TOKEN': 't', 'META_PAGE_ID': '1'}, graph)
+    por_id = {x['id']: x for x in c['itens']}
+    assert c['permissoes'] == ['pages_read_engagement']
+    assert c['listas'] == {'posts': 2, 'video_reels': 1, 'videos': {'lidos': 0, 'erro': 'TimeoutError'}}
+    assert por_id['1_a']['comentarios'][0]['message'] == 'Axé' and 'comentarios' not in por_id['1_b']
+    assert por_id['7']['comentarios'] == {'erro': 'TimeoutError'}
