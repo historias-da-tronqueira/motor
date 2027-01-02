@@ -91,16 +91,20 @@ def instagram(cfg: dict, http, desde: datetime, erros: list) -> list:
 def facebook(cfg: dict, http, desde: datetime, erros: list) -> list:
     tk = cfg['META_PAGE_TOKEN']
     reels = _paginas(http, f"{meta.GRAPH}/{cfg['META_PAGE_ID']}/video_reels",
-                     {'fields': 'id,description,created_time,post_id', 'limit': 50, 'access_token': tk}, desde,
-                     'created_time')
+                     {'fields': 'id,description,created_time,post_id,views,likes.summary(true).limit(0)', 'limit': 50,
+                      'access_token': tk}, desde, 'created_time')
     fora = []
     for r in reels:
         # o mesmo id que a coleta antiga usava (<página>_<post>): a série do post continua numa linha só
         pid = str(r.get('post_id') or r['id'])
         if r.get('post_id') and '_' not in pid:
             pid = f"{cfg['META_PAGE_ID']}_{pid}"
+        # `views` e curtidas vêm no próprio vídeo, sem a permissão de métricas (visto em 01/01/2027); alcance não vem
+        texto = r.get('description') or ''
         fora.append(_sem_vazio({'plataforma': 'facebook', 'post_id': pid, 'publicado_em': r['created_time'],
-                                'texto': (r.get('description') or '')[:200], 'formato': 'reel',
+                                'texto': texto[:200], 'formato': 'longo' if 'Capítulos' in texto else 'reel',
+                                'views': r.get('views'),
+                                'curtidas': ((r.get('likes') or {}).get('summary') or {}).get('total_count'),
                                 **_insights(http, f"{meta.GRAPH}/{r['id']}/video_insights", FB_METRICAS, tk, erros)}))
     return fora
 
